@@ -2222,7 +2222,23 @@ app.post('/api/system/users/delete', (req, res) => {
       let payload = null;
 
       try {
+        const eaJoinCte = `
+          WITH EA_ITEM AS (
+            SELECT
+              IDEMPRESA,
+              IDPLANILHA,
+              IDPRODUTO,
+              SUM(COALESCE(VALTOTLIQUIDO, 0)) AS FAT_EA,
+              SUM(COALESCE(VALLUCRO, 0)) AS LUCRO_EA
+            FROM DBA.ESTOQUE_ANALITICO
+            WHERE DTMOVIMENTO >= DATE(?) - 2 DAYS
+              AND DTMOVIMENTO <= DATE(?) + 2 DAYS
+            GROUP BY IDEMPRESA, IDPLANILHA, IDPRODUTO
+          )
+        `;
+
         let sqlProdutos = `
+          ${eaJoinCte}
           SELECT
             PDQ.IDPRODUTO,
             TRIM(P.DESCRCOMPRODUTO) AS NOME_PRODUTO,
@@ -2237,25 +2253,20 @@ app.post('/api/system/users/delete', (req, res) => {
             AVG(VA.VALPRECOVAREJO) AS PRECO_VAREJO_MEDIO,
             AVG(VA.VALPRECOVAREJO - (VA.VALDESCONTOATACAREJO / NULLIF(VA.QTDVENDA, 0))) AS PRECO_ATACAREJO_MEDIO,
             COUNT(DISTINCT VA.IDPLANILHA) AS TOTAL_CUPONS,
-            AVG(CASE 
-              WHEN (VA.QTDVENDA * VA.VALPRECOVAREJO) > 0 
-              THEN (CASE WHEN (18.5 - ((VA.VALDESCONTOATACAREJO / (VA.QTDVENDA * VA.VALPRECOVAREJO)) * 100)) < 4.5 THEN 4.5 ELSE (18.5 - ((VA.VALDESCONTOATACAREJO / (VA.QTDVENDA * VA.VALPRECOVAREJO)) * 100)) END)
-              ELSE 18.5 
-            END) AS MARGEM_MEDIA_PCT,
-            SUM((VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO) * 
-              (CASE 
-                WHEN (VA.QTDVENDA * VA.VALPRECOVAREJO) > 0 
-                THEN (CASE WHEN (0.185 - (VA.VALDESCONTOATACAREJO / (VA.QTDVENDA * VA.VALPRECOVAREJO))) < 0.045 THEN 0.045 ELSE (0.185 - (VA.VALDESCONTOATACAREJO / (VA.QTDVENDA * VA.VALPRECOVAREJO))) END)
-                ELSE 0.185 
-              END)
-            ) AS TOTAL_LUCRO
+            CASE
+              WHEN SUM(COALESCE(EA.FAT_EA, VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO)) > 0
+              THEN (SUM(COALESCE(EA.LUCRO_EA, 0)) / SUM(COALESCE(EA.FAT_EA, VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO))) * 100
+              ELSE 0
+            END AS MARGEM_MEDIA_PCT,
+            SUM(COALESCE(EA.LUCRO_EA, 0)) AS TOTAL_LUCRO
           FROM DBA.VENDA_ATACAREJO VA
           JOIN DBA.PRODUTO_DESCONTO_QTDE PDQ ON PDQ.IDCONTADOR = VA.IDCONTADORATACAREJO AND PDQ.IDEMPRESA = VA.IDEMPRESA
           JOIN DBA.PRODUTO P ON P.IDPRODUTO = PDQ.IDPRODUTO
           LEFT JOIN DBA.SECAO S ON S.IDSECAO = P.IDSECAO
+          LEFT JOIN EA_ITEM EA ON EA.IDEMPRESA = VA.IDEMPRESA AND EA.IDPLANILHA = VA.IDPLANILHA AND EA.IDPRODUTO = PDQ.IDPRODUTO
           WHERE DATE(VA.DTALTERACAO) BETWEEN ? AND ?
         `;
-        const paramsProd = [startD, endD];
+        const paramsProd = [startD, endD, startD, endD];
         if (idEmpresa && idEmpresa !== 'todas') {
           sqlProdutos += ' AND VA.IDEMPRESA = ?';
           paramsProd.push(parseInt(idEmpresa));
@@ -2269,6 +2280,7 @@ app.post('/api/system/users/delete', (req, res) => {
         const produtosRaw = await queryDB(sqlProdutos, paramsProd);
 
         let sqlLojas = `
+          ${eaJoinCte}
           SELECT
             VA.IDEMPRESA,
             COALESCE(E.NOMEFANTASIA, 'Loja ' || RTRIM(CHAR(VA.IDEMPRESA))) AS NOME_LOJA,
@@ -2276,24 +2288,19 @@ app.post('/api/system/users/delete', (req, res) => {
             SUM(VA.QTDVENDA) AS QTD_TOTAL,
             SUM(VA.VALDESCONTOATACAREJO) AS TOTAL_DESCONTO,
             SUM(VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO) AS TOTAL_FATURADO,
-            AVG(CASE 
-              WHEN (VA.QTDVENDA * VA.VALPRECOVAREJO) > 0 
-              THEN (CASE WHEN (18.5 - ((VA.VALDESCONTOATACAREJO / (VA.QTDVENDA * VA.VALPRECOVAREJO)) * 100)) < 4.5 THEN 4.5 ELSE (18.5 - ((VA.VALDESCONTOATACAREJO / (VA.QTDVENDA * VA.VALPRECOVAREJO)) * 100)) END)
-              ELSE 18.5 
-            END) AS MARGEM_MEDIA_PCT,
-            SUM((VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO) * 
-              (CASE 
-                WHEN (VA.QTDVENDA * VA.VALPRECOVAREJO) > 0 
-                THEN (CASE WHEN (0.185 - (VA.VALDESCONTOATACAREJO / (VA.QTDVENDA * VA.VALPRECOVAREJO))) < 0.045 THEN 0.045 ELSE (0.185 - (VA.VALDESCONTOATACAREJO / (VA.QTDVENDA * VA.VALPRECOVAREJO))) END)
-                ELSE 0.185 
-              END)
-            ) AS TOTAL_LUCRO
+            CASE
+              WHEN SUM(COALESCE(EA.FAT_EA, VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO)) > 0
+              THEN (SUM(COALESCE(EA.LUCRO_EA, 0)) / SUM(COALESCE(EA.FAT_EA, VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO))) * 100
+              ELSE 0
+            END AS MARGEM_MEDIA_PCT,
+            SUM(COALESCE(EA.LUCRO_EA, 0)) AS TOTAL_LUCRO
           FROM DBA.VENDA_ATACAREJO VA
           JOIN DBA.PRODUTO_DESCONTO_QTDE PDQ ON PDQ.IDCONTADOR = VA.IDCONTADORATACAREJO AND PDQ.IDEMPRESA = VA.IDEMPRESA
           LEFT JOIN DBA.VW_GEA_EMPRESA E ON E.IDEMPRESA = VA.IDEMPRESA
+          LEFT JOIN EA_ITEM EA ON EA.IDEMPRESA = VA.IDEMPRESA AND EA.IDPLANILHA = VA.IDPLANILHA AND EA.IDPRODUTO = PDQ.IDPRODUTO
           WHERE DATE(VA.DTALTERACAO) BETWEEN ? AND ?
         `;
-        const paramsLojas = [startD, endD];
+        const paramsLojas = [startD, endD, startD, endD];
         if (idEmpresa && idEmpresa !== 'todas') {
           sqlLojas += ' AND VA.IDEMPRESA = ?';
           paramsLojas.push(parseInt(idEmpresa));
@@ -2306,6 +2313,7 @@ app.post('/api/system/users/delete', (req, res) => {
         const lojasRaw = await queryDB(sqlLojas, paramsLojas);
 
         let sqlRecentes = `
+          ${eaJoinCte}
           SELECT 
             VA.IDEMPRESA,
             COALESCE(E.NOMEFANTASIA, 'Loja ' || RTRIM(CHAR(VA.IDEMPRESA))) AS NOME_LOJA,
@@ -2320,26 +2328,21 @@ app.post('/api/system/users/delete', (req, res) => {
             VA.VALPRECOVAREJO,
             VA.VALDESCONTOATACAREJO,
             (VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO) AS TOTAL_FATURADO,
-            (CASE 
-              WHEN (VA.QTDVENDA * VA.VALPRECOVAREJO) > 0 
-              THEN (CASE WHEN (18.5 - ((VA.VALDESCONTOATACAREJO / (VA.QTDVENDA * VA.VALPRECOVAREJO)) * 100)) < 4.5 THEN 4.5 ELSE (18.5 - ((VA.VALDESCONTOATACAREJO / (VA.QTDVENDA * VA.VALPRECOVAREJO)) * 100)) END)
-              ELSE 18.5 
-            END) AS MARGEM_LUCRO_PCT,
-            ((VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO) * 
-              (CASE 
-                WHEN (VA.QTDVENDA * VA.VALPRECOVAREJO) > 0 
-                THEN (CASE WHEN (0.185 - (VA.VALDESCONTOATACAREJO / (VA.QTDVENDA * VA.VALPRECOVAREJO))) < 0.045 THEN 0.045 ELSE (0.185 - (VA.VALDESCONTOATACAREJO / (VA.QTDVENDA * VA.VALPRECOVAREJO))) END)
-                ELSE 0.185 
-              END)
-            ) AS VAL_LUCRO,
+            CASE
+              WHEN COALESCE(EA.FAT_EA, VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO) > 0
+              THEN (COALESCE(EA.LUCRO_EA, 0) / COALESCE(EA.FAT_EA, VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO)) * 100
+              ELSE 0
+            END AS MARGEM_LUCRO_PCT,
+            COALESCE(EA.LUCRO_EA, 0) AS VAL_LUCRO,
             VA.DTALTERACAO
           FROM DBA.VENDA_ATACAREJO VA
           JOIN DBA.PRODUTO_DESCONTO_QTDE PDQ ON PDQ.IDCONTADOR = VA.IDCONTADORATACAREJO AND PDQ.IDEMPRESA = VA.IDEMPRESA
           JOIN DBA.PRODUTO P ON P.IDPRODUTO = PDQ.IDPRODUTO
           LEFT JOIN DBA.VW_GEA_EMPRESA E ON E.IDEMPRESA = VA.IDEMPRESA
+          LEFT JOIN EA_ITEM EA ON EA.IDEMPRESA = VA.IDEMPRESA AND EA.IDPLANILHA = VA.IDPLANILHA AND EA.IDPRODUTO = PDQ.IDPRODUTO
           WHERE DATE(VA.DTALTERACAO) BETWEEN ? AND ?
         `;
-        const paramsRec = [startD, endD];
+        const paramsRec = [startD, endD, startD, endD];
         if (idEmpresa && idEmpresa !== 'todas') {
           sqlRecentes += ' AND VA.IDEMPRESA = ?';
           paramsRec.push(parseInt(idEmpresa));

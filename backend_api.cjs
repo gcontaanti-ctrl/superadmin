@@ -4294,9 +4294,31 @@ app.get('/api/contabilidade/plano-contas', async (req, res) => {
 });
 
 // 4. DRE Gerencial com Despesas & Comparativo dos Últimos 3 Meses (+ Mês Atual)
+const DRE_EXACT_ACCOUNT_GROUP = {
+  // Financeiras que tinham prefixo 42102
+  '4210237': 'FINANCEIRAS', // TAXA DE ANTECIPACAO DE CARTOES
+  '4210238': 'FINANCEIRAS', // JUROS/ANUIDADE CARTAO DE CREDITO
+  // Gerais / Administrativas que tinham prefixo 42103 ou 42101
+  '4210300': 'ADMINISTRATIVAS', // DEDETIZACAO
+  '4210110': 'ADMINISTRATIVAS', // ALUGUEIS PAGOS A PJ
+  '4210112': 'ADMINISTRATIVAS', // ENERGIA ELETRICA
+  '4210115': 'ADMINISTRATIVAS', // MENSALIDADES SOFTWARE
+  // Perdas e Quebras que tinham prefixo 42102
+  '4210220': 'PERDAS_QUEBRAS', // FALTAS DE CAIXA
+  // Comerciais / Operação de Loja & Marketing que tinham prefixo 42102
+  '4210232': 'COMERCIAIS_MKT', // BONIFICACAO AVULSA (ESCOLAS)
+  '4210219': 'COMERCIAIS_MKT', // BRINDES E DOACOES
+  '4210224': 'COMERCIAIS_MKT', // CONSUMO PADARIA
+  '4210229': 'COMERCIAIS_MKT', // EMBALAGENS
+  // Pessoal / Terceiros que tinham prefixo 42102
+  '4210235': 'PESSOAL', // DESPESA C/ FARDAMENTOS E EPI
+  '4210230': 'PESSOAL', // APOIO ADMINISTRATIVO PJ
+};
+
 function classifyDreAccount(cls) {
   const c = String(cls || '').trim();
   if (c === '4220115' || c.startsWith('425')) return 'TRANSITORIA_NUMERARIO';
+  if (DRE_EXACT_ACCOUNT_GROUP[c]) return DRE_EXACT_ACCOUNT_GROUP[c];
   if (c.startsWith('42103')) return 'PESSOAL';
   if (c.startsWith('42102')) return 'ADMINISTRATIVAS';
   if (c.startsWith('42101')) return 'COMERCIAIS_MKT';

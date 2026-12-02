@@ -2219,6 +2219,14 @@ app.post('/api/system/users/delete', (req, res) => {
       const startD = startDate || d30;
       const endD = endDate || hoje;
 
+      const addDays = (iso, delta) => {
+        const dt = new Date(`${iso}T12:00:00Z`);
+        dt.setUTCDate(dt.getUTCDate() + delta);
+        return dt.toISOString().slice(0, 10);
+      };
+      const eaStart = addDays(startD, -2);
+      const eaEnd = addDays(endD, 2);
+
       let payload = null;
 
       try {
@@ -2231,8 +2239,7 @@ app.post('/api/system/users/delete', (req, res) => {
               SUM(COALESCE(VALTOTLIQUIDO, 0)) AS FAT_EA,
               SUM(COALESCE(VALLUCRO, 0)) AS LUCRO_EA
             FROM DBA.ESTOQUE_ANALITICO
-            WHERE DTMOVIMENTO >= DATE(?) - 2 DAYS
-              AND DTMOVIMENTO <= DATE(?) + 2 DAYS
+            WHERE DTMOVIMENTO BETWEEN ? AND ?
             GROUP BY IDEMPRESA, IDPLANILHA, IDPRODUTO
           )
         `;
@@ -2251,13 +2258,9 @@ app.post('/api/system/users/delete', (req, res) => {
             SUM(VA.VALDESCONTOATACAREJO) AS TOTAL_DESCONTO,
             SUM(VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO) AS TOTAL_FATURADO,
             AVG(VA.VALPRECOVAREJO) AS PRECO_VAREJO_MEDIO,
-            AVG(VA.VALPRECOVAREJO - (VA.VALDESCONTOATACAREJO / NULLIF(VA.QTDVENDA, 0))) AS PRECO_ATACAREJO_MEDIO,
+            AVG(VA.VALPRECOVAREJO - (VA.VALDESCONTOATACAREJO / NULLIF(CAST(VA.QTDVENDA AS DOUBLE), 0))) AS PRECO_ATACAREJO_MEDIO,
             COUNT(DISTINCT VA.IDPLANILHA) AS TOTAL_CUPONS,
-            CASE
-              WHEN SUM(COALESCE(EA.FAT_EA, VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO)) > 0
-              THEN (SUM(COALESCE(EA.LUCRO_EA, 0)) / SUM(COALESCE(EA.FAT_EA, VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO))) * 100
-              ELSE 0
-            END AS MARGEM_MEDIA_PCT,
+            SUM(COALESCE(EA.FAT_EA, 0)) AS TOTAL_FAT_EA,
             SUM(COALESCE(EA.LUCRO_EA, 0)) AS TOTAL_LUCRO
           FROM DBA.VENDA_ATACAREJO VA
           JOIN DBA.PRODUTO_DESCONTO_QTDE PDQ ON PDQ.IDCONTADOR = VA.IDCONTADORATACAREJO AND PDQ.IDEMPRESA = VA.IDEMPRESA
@@ -2266,7 +2269,7 @@ app.post('/api/system/users/delete', (req, res) => {
           LEFT JOIN EA_ITEM EA ON EA.IDEMPRESA = VA.IDEMPRESA AND EA.IDPLANILHA = VA.IDPLANILHA AND EA.IDPRODUTO = PDQ.IDPRODUTO
           WHERE DATE(VA.DTALTERACAO) BETWEEN ? AND ?
         `;
-        const paramsProd = [startD, endD, startD, endD];
+        const paramsProd = [eaStart, eaEnd, startD, endD];
         if (idEmpresa && idEmpresa !== 'todas') {
           sqlProdutos += ' AND VA.IDEMPRESA = ?';
           paramsProd.push(parseInt(idEmpresa));
@@ -2288,11 +2291,7 @@ app.post('/api/system/users/delete', (req, res) => {
             SUM(VA.QTDVENDA) AS QTD_TOTAL,
             SUM(VA.VALDESCONTOATACAREJO) AS TOTAL_DESCONTO,
             SUM(VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO) AS TOTAL_FATURADO,
-            CASE
-              WHEN SUM(COALESCE(EA.FAT_EA, VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO)) > 0
-              THEN (SUM(COALESCE(EA.LUCRO_EA, 0)) / SUM(COALESCE(EA.FAT_EA, VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO))) * 100
-              ELSE 0
-            END AS MARGEM_MEDIA_PCT,
+            SUM(COALESCE(EA.FAT_EA, 0)) AS TOTAL_FAT_EA,
             SUM(COALESCE(EA.LUCRO_EA, 0)) AS TOTAL_LUCRO
           FROM DBA.VENDA_ATACAREJO VA
           JOIN DBA.PRODUTO_DESCONTO_QTDE PDQ ON PDQ.IDCONTADOR = VA.IDCONTADORATACAREJO AND PDQ.IDEMPRESA = VA.IDEMPRESA
@@ -2300,7 +2299,7 @@ app.post('/api/system/users/delete', (req, res) => {
           LEFT JOIN EA_ITEM EA ON EA.IDEMPRESA = VA.IDEMPRESA AND EA.IDPLANILHA = VA.IDPLANILHA AND EA.IDPRODUTO = PDQ.IDPRODUTO
           WHERE DATE(VA.DTALTERACAO) BETWEEN ? AND ?
         `;
-        const paramsLojas = [startD, endD, startD, endD];
+        const paramsLojas = [eaStart, eaEnd, startD, endD];
         if (idEmpresa && idEmpresa !== 'todas') {
           sqlLojas += ' AND VA.IDEMPRESA = ?';
           paramsLojas.push(parseInt(idEmpresa));
@@ -2328,11 +2327,7 @@ app.post('/api/system/users/delete', (req, res) => {
             VA.VALPRECOVAREJO,
             VA.VALDESCONTOATACAREJO,
             (VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO) AS TOTAL_FATURADO,
-            CASE
-              WHEN COALESCE(EA.FAT_EA, VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO) > 0
-              THEN (COALESCE(EA.LUCRO_EA, 0) / COALESCE(EA.FAT_EA, VA.QTDVENDA * VA.VALPRECOVAREJO - VA.VALDESCONTOATACAREJO)) * 100
-              ELSE 0
-            END AS MARGEM_LUCRO_PCT,
+            COALESCE(EA.FAT_EA, 0) AS FAT_EA,
             COALESCE(EA.LUCRO_EA, 0) AS VAL_LUCRO,
             VA.DTALTERACAO
           FROM DBA.VENDA_ATACAREJO VA
@@ -2342,7 +2337,7 @@ app.post('/api/system/users/delete', (req, res) => {
           LEFT JOIN EA_ITEM EA ON EA.IDEMPRESA = VA.IDEMPRESA AND EA.IDPLANILHA = VA.IDPLANILHA AND EA.IDPRODUTO = PDQ.IDPRODUTO
           WHERE DATE(VA.DTALTERACAO) BETWEEN ? AND ?
         `;
-        const paramsRec = [startD, endD, startD, endD];
+        const paramsRec = [eaStart, eaEnd, startD, endD];
         if (idEmpresa && idEmpresa !== 'todas') {
           sqlRecentes += ' AND VA.IDEMPRESA = ?';
           paramsRec.push(parseInt(idEmpresa));
@@ -2374,53 +2369,68 @@ app.post('/api/system/users/delete', (req, res) => {
               margemMediaPct: Math.round(margemMediaPct * 10) / 10,
               ticketMedio: totalCupons > 0 ? Math.round((totalFaturado / totalCupons) * 100) / 100 : 0
             },
-            lojas: (lojasRaw || []).map(l => ({
-              id: Number(l.IDEMPRESA),
-              nome: String(l.NOME_LOJA || '').trim(),
-              totalCupons: Number(l.TOTAL_CUPONS || 0),
-              qtdTotal: Number(l.QTD_TOTAL || 0),
-              totalDesconto: Math.round(Number(l.TOTAL_DESCONTO || 0) * 100) / 100,
-              totalFaturado: Math.round(Number(l.TOTAL_FATURADO || 0) * 100) / 100,
-              totalLucro: Math.round(Number(l.TOTAL_LUCRO || 0) * 100) / 100,
-              margemMediaPct: Math.round(Number(l.MARGEM_MEDIA_PCT || 0) * 10) / 10,
-              percentualTotal: totalFaturado > 0 ? Math.round((Number(l.TOTAL_FATURADO || 0) / totalFaturado) * 1000) / 10 : 0
-            })),
-            produtos: (produtosRaw || []).map(p => ({
-              id: Number(p.IDPRODUTO),
-              nome: p.NOME_PRODUTO,
-              secao: p.SECAO,
-              regraCiss: String(p.REGRA_ETIQUETA || `A partir de ${Math.round(p.QTD_MINIMA || 2)} un`).trim(),
-              qtdMinima: Number(p.QTD_MINIMA || 0),
-              percDesconto: Math.round(Number(p.PERC_DESCONTO || 0) * 10) / 10,
-              tipoDesconto: String(p.TIPO_DESCONTO || '1'),
-              qtdVendida: Number(p.QTD_TOTAL || 0),
-              totalFaturado: Math.round(Number(p.TOTAL_FATURADO || 0) * 100) / 100,
-              totalDesconto: Math.round(Number(p.TOTAL_DESCONTO || 0) * 100) / 100,
-              precoVarejoMedio: Math.round(Number(p.PRECO_VAREJO_MEDIO || 0) * 100) / 100,
-              precoAtacarejoMedio: Math.round(Number(p.PRECO_ATACAREJO_MEDIO || 0) * 100) / 100,
-              totalCupons: Number(p.TOTAL_CUPONS || 0),
-              margemMediaPct: Math.round(Number(p.MARGEM_MEDIA_PCT || 0) * 10) / 10,
-              totalLucro: Math.round(Number(p.TOTAL_LUCRO || 0) * 100) / 100,
-              percentualFaturamento: totalFaturado > 0 ? Math.round((Number(p.TOTAL_FATURADO || 0) / totalFaturado) * 1000) / 10 : 0
-            })),
-            recentes: (recentesRaw || []).map(r => ({
-              idEmpresa: Number(r.IDEMPRESA),
-              nomeLoja: String(r.NOME_LOJA || '').trim(),
-              idPlanilha: Number(r.IDPLANILHA),
-              idProduto: Number(r.IDPRODUTO),
-              nomeProduto: r.NOME_PRODUTO,
-              regraCiss: String(r.REGRA_ETIQUETA || `A partir de ${Math.round(r.QTD_MINIMA || 2)} un`).trim(),
-              qtdMinima: Number(r.QTD_MINIMA || 0),
-              percDesconto: Math.round(Number(r.PERC_DESCONTO || 0) * 10) / 10,
-              tipoDesconto: String(r.TIPO_DESCONTO || '1'),
-              qtdVendida: Number(r.QTDVENDA),
-              precoVarejo: Math.round(Number(r.VALPRECOVAREJO || 0) * 100) / 100,
-              descontoAtacarejo: Math.round(Number(r.VALDESCONTOATACAREJO || 0) * 100) / 100,
-              totalFaturado: Math.round(Number(r.TOTAL_FATURADO || 0) * 100) / 100,
-              margemPct: Math.round(Number(r.MARGEM_LUCRO_PCT || 0) * 10) / 10,
-              lucro: Math.round(Number(r.VAL_LUCRO || 0) * 100) / 100,
-              dataHora: r.DTALTERACAO
-            }))
+            lojas: (lojasRaw || []).map(l => {
+              const fatL = Number(l.TOTAL_FATURADO || 0);
+              const baseL = Number(l.TOTAL_FAT_EA || 0) > 0 ? Number(l.TOTAL_FAT_EA || 0) : fatL;
+              const lucL = Number(l.TOTAL_LUCRO || 0);
+              return {
+                id: Number(l.IDEMPRESA),
+                nome: String(l.NOME_LOJA || '').trim(),
+                totalCupons: Number(l.TOTAL_CUPONS || 0),
+                qtdTotal: Number(l.QTD_TOTAL || 0),
+                totalDesconto: Math.round(Number(l.TOTAL_DESCONTO || 0) * 100) / 100,
+                totalFaturado: Math.round(fatL * 100) / 100,
+                totalLucro: Math.round(lucL * 100) / 100,
+                margemMediaPct: baseL > 0 ? Math.round((lucL / baseL) * 1000) / 10 : 0,
+                percentualTotal: totalFaturado > 0 ? Math.round((fatL / totalFaturado) * 1000) / 10 : 0
+              };
+            }),
+            produtos: (produtosRaw || []).map(p => {
+              const fatP = Number(p.TOTAL_FATURADO || 0);
+              const baseP = Number(p.TOTAL_FAT_EA || 0) > 0 ? Number(p.TOTAL_FAT_EA || 0) : fatP;
+              const lucP = Number(p.TOTAL_LUCRO || 0);
+              return {
+                id: Number(p.IDPRODUTO),
+                nome: p.NOME_PRODUTO,
+                secao: p.SECAO,
+                regraCiss: String(p.REGRA_ETIQUETA || `A partir de ${Math.round(p.QTD_MINIMA || 2)} un`).trim(),
+                qtdMinima: Number(p.QTD_MINIMA || 0),
+                percDesconto: Math.round(Number(p.PERC_DESCONTO || 0) * 10) / 10,
+                tipoDesconto: String(p.TIPO_DESCONTO || '1'),
+                qtdVendida: Number(p.QTD_TOTAL || 0),
+                totalFaturado: Math.round(fatP * 100) / 100,
+                totalDesconto: Math.round(Number(p.TOTAL_DESCONTO || 0) * 100) / 100,
+                precoVarejoMedio: Math.round(Number(p.PRECO_VAREJO_MEDIO || 0) * 100) / 100,
+                precoAtacarejoMedio: Math.round(Number(p.PRECO_ATACAREJO_MEDIO || 0) * 100) / 100,
+                totalCupons: Number(p.TOTAL_CUPONS || 0),
+                margemMediaPct: baseP > 0 ? Math.round((lucP / baseP) * 1000) / 10 : 0,
+                totalLucro: Math.round(lucP * 100) / 100,
+                percentualFaturamento: totalFaturado > 0 ? Math.round((fatP / totalFaturado) * 1000) / 10 : 0
+              };
+            }),
+            recentes: (recentesRaw || []).map(r => {
+              const fatR = Number(r.TOTAL_FATURADO || 0);
+              const baseR = Number(r.FAT_EA || 0) > 0 ? Number(r.FAT_EA || 0) : fatR;
+              const lucR = Number(r.VAL_LUCRO || 0);
+              return {
+                idEmpresa: Number(r.IDEMPRESA),
+                nomeLoja: String(r.NOME_LOJA || '').trim(),
+                idPlanilha: Number(r.IDPLANILHA),
+                idProduto: Number(r.IDPRODUTO),
+                nomeProduto: r.NOME_PRODUTO,
+                regraCiss: String(r.REGRA_ETIQUETA || `A partir de ${Math.round(r.QTD_MINIMA || 2)} un`).trim(),
+                qtdMinima: Number(r.QTD_MINIMA || 0),
+                percDesconto: Math.round(Number(r.PERC_DESCONTO || 0) * 10) / 10,
+                tipoDesconto: String(r.TIPO_DESCONTO || '1'),
+                qtdVendida: Number(r.QTDVENDA),
+                precoVarejo: Math.round(Number(r.VALPRECOVAREJO || 0) * 100) / 100,
+                descontoAtacarejo: Math.round(Number(r.VALDESCONTOATACAREJO || 0) * 100) / 100,
+                totalFaturado: Math.round(fatR * 100) / 100,
+                margemPct: baseR > 0 ? Math.round((lucR / baseR) * 1000) / 10 : 0,
+                lucro: Math.round(lucR * 100) / 100,
+                dataHora: r.DTALTERACAO
+              };
+            })
           };
         }
       } catch (dbErr) {

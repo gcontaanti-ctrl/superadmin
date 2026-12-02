@@ -1436,6 +1436,59 @@ app.post('/api/system/users/delete', (req, res) => {
       .replace(/Canafistula/gi, 'Canafístula');
   }
 
+  const normalizarBandeiraReal = (rawNome) => {
+    const clean = String(rawNome || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^\w\s-]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toUpperCase();
+
+    if (!clean) return { chave: 'OUTROS', nome: 'OUTROS', categoria: 'OUTROS' };
+    if (clean.includes('PIX')) return { chave: 'PIX', nome: 'PIX', categoria: 'PIX' };
+    if (
+      clean.includes('ALELO') ||
+      clean.includes('SODEXO') ||
+      clean.includes('SODEXHO') ||
+      clean.includes('PLUXEE') ||
+      clean.includes('TICKET') ||
+      clean.includes('VR ') ||
+      clean === 'VR' ||
+      clean.startsWith('VR_') ||
+      clean.includes('VR BENEF') ||
+      clean.includes('VR ALIM') ||
+      clean.includes('VEROCARD') ||
+      clean.includes('GREENCARD') ||
+      clean.includes('GREEN CARD') ||
+      clean.includes('NUTRICASH') ||
+      clean.includes('VALECARD') ||
+      clean.includes('VALE CARD') ||
+      clean.includes('ALIMENT') ||
+      clean.includes('REFEICAO') ||
+      clean.includes('VOUCHER') ||
+      clean.includes('VOUCH') ||
+      clean.includes('PAT') ||
+      clean.includes('COMPROCARD')
+    ) {
+      return { chave: 'ALIMENTACAO', nome: 'ALIMENTAÇÃO', categoria: 'ALIMENTACAO' };
+    }
+    if (clean.includes('VISA')) return { chave: 'VISA', nome: 'VISA', categoria: 'CARTAO' };
+    if (clean.includes('MASTER') || clean.includes('MAESTRO')) {
+      return { chave: 'MASTERCARD', nome: 'MASTERCARD', categoria: 'CARTAO' };
+    }
+    if (clean.includes('ELO')) return { chave: 'ELO', nome: 'ELO', categoria: 'CARTAO' };
+    if (clean.includes('AMEX') || clean.includes('AMERICAN')) {
+      return { chave: 'AMEX', nome: 'AMEX', categoria: 'CARTAO' };
+    }
+    if (clean.includes('HIPER')) return { chave: 'HIPERCARD', nome: 'HIPERCARD', categoria: 'CARTAO' };
+    if (clean.includes('CABAL')) return { chave: 'CABAL', nome: 'CABAL', categoria: 'CARTAO' };
+    if (clean.includes('DINERS') || clean.includes('DINNERS')) {
+      return { chave: 'DINERS', nome: 'DINERS', categoria: 'CARTAO' };
+    }
+    return { chave: clean, nome: clean, categoria: 'OUTROS' };
+  };
+
   app.get('/api/vendas/bandeiras', async (req, res) => {
     try {
       const { idEmpresa, startDate, endDate } = req.query;
@@ -1449,16 +1502,23 @@ app.post('/api/system/users/delete', (req, res) => {
       let rowsDia = [];
       let rowsRecebiveis = [];
 
-      // Tentativa 1: DBA.CONTAS_RECEBER (DTMOVIMENTO) com detalhamento completo
+      // Tentativa 1: DBA.CONTAS_RECEBER (DTMOVIMENTO) cruzando com DBA.ADMINISTRADORAS_BANDEIRA
       try {
         let sql = `
           SELECT
             CR.IDEMPRESA,
             COALESCE(E.NOMEFANTASIA, 'Loja ' || RTRIM(CHAR(CR.IDEMPRESA))) AS NOME_LOJA,
             CR.IDBANDEIRA,
-            TRIM(COALESCE(B.DESCRICAO, 'Bandeira ' || RTRIM(CHAR(CR.IDBANDEIRA)))) AS NOME_BANDEIRA,
+            CR.IDADMINISTRADORA,
+            TRIM(COALESCE(A.DESCRADMINISTRADORA, '')) AS NOME_ADM,
+            TRIM(COALESCE(NULLIF(TRIM(AB.DESCRINSTITUICAO), ''), B.DESCRICAO, 'Bandeira ' || RTRIM(CHAR(CR.IDBANDEIRA)))) AS NOME_BANDEIRA,
             COALESCE(CR.TIPOCARTAO, 'D') AS TIPOCARTAO,
             CASE WHEN COALESCE(CR.NUMPARCELASADMINISTRADORA, 1) > 1 THEN 'PARCELADO' ELSE 'VISTA' END AS MODO_PARCELA,
+            CASE
+              WHEN COALESCE(CR.NUMPARCELASADMINISTRADORA, 1) >= 3 THEN 3
+              WHEN COALESCE(CR.NUMPARCELASADMINISTRADORA, 1) = 2 THEN 2
+              ELSE 1
+            END AS PARC_FAIXA,
             MAX(COALESCE(CR.NUMPARCELASADMINISTRADORA, 1)) AS MAX_PARCELAS,
             COALESCE(CR.FLAGBAIXADA, 'F') AS FLAGBAIXADA,
             COUNT(*) AS QTD,
@@ -1467,6 +1527,12 @@ app.post('/api/system/users/delete', (req, res) => {
             SUM(COALESCE(CR.SUMVALDESCCONCEDIDOTITULO, 0) + COALESCE(CR.VALDESCONTOFINANCEIRO, 0)) AS TOTAL_TAXA,
             AVG(CAST(DAYS(COALESCE(CR.DTVENCIMENTO, CR.DTMOVIMENTO)) - DAYS(CR.DTMOVIMENTO) AS DECIMAL(10,2))) AS PRAZO_MEDIO
           FROM DBA.CONTAS_RECEBER CR
+          LEFT JOIN DBA.ADMINISTRADORAS_BANDEIRA AB
+            ON AB.IDEMPRESA = CR.IDEMPRESA
+            AND AB.IDADMINISTRADORA = CR.IDADMINISTRADORA
+            AND AB.IDBANDEIRA = CR.IDBANDEIRA
+          LEFT JOIN DBA.ADMINISTRADORAS A
+            ON A.IDADMINISTRADORA = CR.IDADMINISTRADORA
           LEFT JOIN DBA.BANDEIRAS B ON B.CODBANDEIRA = CR.IDBANDEIRA
           LEFT JOIN DBA.VW_GEA_EMPRESA E ON E.IDEMPRESA = CR.IDEMPRESA
           WHERE CR.DTMOVIMENTO BETWEEN ? AND ?
@@ -1483,9 +1549,17 @@ app.post('/api/system/users/delete', (req, res) => {
             CR.IDEMPRESA,
             E.NOMEFANTASIA,
             CR.IDBANDEIRA,
+            CR.IDADMINISTRADORA,
+            A.DESCRADMINISTRADORA,
+            AB.DESCRINSTITUICAO,
             B.DESCRICAO,
             COALESCE(CR.TIPOCARTAO, 'D'),
             CASE WHEN COALESCE(CR.NUMPARCELASADMINISTRADORA, 1) > 1 THEN 'PARCELADO' ELSE 'VISTA' END,
+            CASE
+              WHEN COALESCE(CR.NUMPARCELASADMINISTRADORA, 1) >= 3 THEN 3
+              WHEN COALESCE(CR.NUMPARCELASADMINISTRADORA, 1) = 2 THEN 2
+              ELSE 1
+            END,
             COALESCE(CR.FLAGBAIXADA, 'F')
           ORDER BY TOTAL_VALOR DESC
           WITH UR
@@ -1640,7 +1714,7 @@ app.post('/api/system/users/delete', (req, res) => {
         }
       }
 
-      // Mapa por loja e mapa consolidado por bandeira
+      // Mapa por loja e mapa consolidado por bandeira real
       const mapaLojas = {};
       const mapaBandeiras = {};
 
@@ -1648,14 +1722,21 @@ app.post('/api/system/users/delete', (req, res) => {
       let totalQtd = 0;
       let totalCreditoVista = 0, qtdCreditoVista = 0;
       let totalCreditoParcelado = 0, qtdCreditoParcelado = 0, maxParcelasGeral = 1;
+      let totalCredito2x = 0, qtdCredito2x = 0;
+      let totalCredito3xMais = 0, qtdCredito3xMais = 0;
       let totalDebito = 0, qtdDebito = 0;
+      let totalDebitoCartao = 0, qtdDebitoCartao = 0;
+      let totalPix = 0, qtdPix = 0;
+      let totalAlimentacao = 0, qtdAlimentacao = 0;
       let totalRecebido = 0, qtdRecebido = 0;
       let totalAberto = 0, qtdAberto = 0;
       let somaPrazoPonderado = 0;
 
-      const initBandeiraObj = (id, nome) => ({
+      const initBandeiraObj = (id, nome, categoria = 'CARTAO') => ({
         id,
         nome,
+        categoria,
+        idsBandeira: [],
         valor: 0,
         qtd: 0,
         valorCredito: 0,
@@ -1664,27 +1745,42 @@ app.post('/api/system/users/delete', (req, res) => {
         qtdCreditoVista: 0,
         valorCreditoParcelado: 0,
         qtdCreditoParcelado: 0,
+        valorCredito2x: 0,
+        qtdCredito2x: 0,
+        valorCredito3xMais: 0,
+        qtdCredito3xMais: 0,
         maxParcelas: 1,
         valorDebito: 0,
         qtdDebito: 0,
+        valorDebitoCartao: 0,
+        qtdDebitoCartao: 0,
+        valorPix: 0,
+        qtdPix: 0,
+        valorAlimentacao: 0,
+        qtdAlimentacao: 0,
         valorRecebido: 0,
         qtdRecebido: 0,
         valorAberto: 0,
         qtdAberto: 0,
         taxaDesconto: 0,
         _somaPrazo: 0,
-        _lojasMap: {}
+        _lojasMap: {},
+        _subMap: {}
       });
 
       (rows || []).forEach(item => {
         const idLoja = Number(item.IDEMPRESA) || 1;
         const nomeLoja = fixStoreNameBandeira(item.NOME_LOJA, idLoja);
         const idBandeira = Number(item.IDBANDEIRA) || 0;
-        const nomeBandeira = (item.NOME_BANDEIRA || '').trim() || `Bandeira ${idBandeira}`;
+        const nomeBruto = (item.NOME_BANDEIRA || '').trim() || `Bandeira ${idBandeira}`;
+        const nomeAdm = (item.NOME_ADM || '').trim();
+        const norm = normalizarBandeiraReal(nomeBruto);
+        const nomeBandeira = norm.nome;
         const valor = Number(item.TOTAL_VALOR) || 0;
         const qtd = Number(item.QTD) || 0;
         const tipoCartao = String(item.TIPOCARTAO || 'D').trim().toUpperCase();
         const modoParcela = String(item.MODO_PARCELA || 'VISTA').trim().toUpperCase();
+        const parcFaixa = Number(item.PARC_FAIXA) || (modoParcela === 'PARCELADO' ? 2 : 1);
         const maxParc = Number(item.MAX_PARCELAS) || 1;
         const flagBaixada = String(item.FLAGBAIXADA || 'T').trim().toUpperCase();
         const taxa = Number(item.TOTAL_TAXA) || 0;
@@ -1694,10 +1790,25 @@ app.post('/api/system/users/delete', (req, res) => {
         totalQtd += qtd;
         somaPrazoPonderado += prazo * qtd;
 
+        if (norm.categoria === 'PIX') {
+          totalPix += valor;
+          qtdPix += qtd;
+        } else if (norm.categoria === 'ALIMENTACAO') {
+          totalAlimentacao += valor;
+          qtdAlimentacao += qtd;
+        }
+
         if (tipoCartao === 'C') {
-          if (modoParcela === 'PARCELADO') {
+          if (parcFaixa >= 2 || modoParcela === 'PARCELADO') {
             totalCreditoParcelado += valor;
             qtdCreditoParcelado += qtd;
+            if (parcFaixa >= 3) {
+              totalCredito3xMais += valor;
+              qtdCredito3xMais += qtd;
+            } else {
+              totalCredito2x += valor;
+              qtdCredito2x += qtd;
+            }
             if (maxParc > maxParcelasGeral) maxParcelasGeral = maxParc;
           } else {
             totalCreditoVista += valor;
@@ -1706,6 +1817,10 @@ app.post('/api/system/users/delete', (req, res) => {
         } else {
           totalDebito += valor;
           qtdDebito += qtd;
+          if (norm.categoria !== 'PIX' && norm.categoria !== 'ALIMENTACAO') {
+            totalDebitoCartao += valor;
+            qtdDebitoCartao += qtd;
+          }
         }
 
         if (flagBaixada === 'T') {
@@ -1716,23 +1831,48 @@ app.post('/api/system/users/delete', (req, res) => {
           qtdAberto += qtd;
         }
 
-        const kb = String(idBandeira);
+        const kb = norm.chave;
         if (!mapaBandeiras[kb]) {
-          mapaBandeiras[kb] = initBandeiraObj(idBandeira, nomeBandeira);
+          mapaBandeiras[kb] = initBandeiraObj(idBandeira, nomeBandeira, norm.categoria);
         }
         const bObj = mapaBandeiras[kb];
+        if (idBandeira > 0 && !bObj.idsBandeira.includes(idBandeira)) {
+          bObj.idsBandeira.push(idBandeira);
+        }
+        const subKey = `${idBandeira}|${nomeBruto}|${nomeAdm}`;
+        if (!bObj._subMap[subKey]) {
+          bObj._subMap[subKey] = { id: idBandeira, nomeOriginal: nomeBruto, adm: nomeAdm, valor: 0, qtd: 0 };
+        }
+        bObj._subMap[subKey].valor += valor;
+        bObj._subMap[subKey].qtd += qtd;
+
         bObj.valor += valor;
         bObj.qtd += qtd;
         bObj.taxaDesconto += taxa;
         bObj._somaPrazo += prazo * qtd;
         if (maxParc > bObj.maxParcelas) bObj.maxParcelas = maxParc;
 
+        if (norm.categoria === 'PIX') {
+          bObj.valorPix += valor;
+          bObj.qtdPix += qtd;
+        } else if (norm.categoria === 'ALIMENTACAO') {
+          bObj.valorAlimentacao += valor;
+          bObj.qtdAlimentacao += qtd;
+        }
+
         if (tipoCartao === 'C') {
           bObj.valorCredito += valor;
           bObj.qtdCredito += qtd;
-          if (modoParcela === 'PARCELADO') {
+          if (parcFaixa >= 2 || modoParcela === 'PARCELADO') {
             bObj.valorCreditoParcelado += valor;
             bObj.qtdCreditoParcelado += qtd;
+            if (parcFaixa >= 3) {
+              bObj.valorCredito3xMais += valor;
+              bObj.qtdCredito3xMais += qtd;
+            } else {
+              bObj.valorCredito2x += valor;
+              bObj.qtdCredito2x += qtd;
+            }
           } else {
             bObj.valorCreditoVista += valor;
             bObj.qtdCreditoVista += qtd;
@@ -1740,6 +1880,10 @@ app.post('/api/system/users/delete', (req, res) => {
         } else {
           bObj.valorDebito += valor;
           bObj.qtdDebito += qtd;
+          if (norm.categoria !== 'PIX' && norm.categoria !== 'ALIMENTACAO') {
+            bObj.valorDebitoCartao += valor;
+            bObj.qtdDebitoCartao += qtd;
+          }
         }
 
         if (flagBaixada === 'T') {
@@ -1779,19 +1923,36 @@ app.post('/api/system/users/delete', (req, res) => {
         else lObj.valorAberto += valor;
 
         if (!lObj.bandeiras[kb]) {
-          lObj.bandeiras[kb] = initBandeiraObj(idBandeira, nomeBandeira);
+          lObj.bandeiras[kb] = initBandeiraObj(idBandeira, nomeBandeira, norm.categoria);
         }
         const lb = lObj.bandeiras[kb];
+        if (idBandeira > 0 && !lb.idsBandeira.includes(idBandeira)) {
+          lb.idsBandeira.push(idBandeira);
+        }
         lb.valor += valor;
         lb.qtd += qtd;
         lb._somaPrazo += prazo * qtd;
         if (maxParc > lb.maxParcelas) lb.maxParcelas = maxParc;
+        if (norm.categoria === 'PIX') {
+          lb.valorPix += valor;
+          lb.qtdPix += qtd;
+        } else if (norm.categoria === 'ALIMENTACAO') {
+          lb.valorAlimentacao += valor;
+          lb.qtdAlimentacao += qtd;
+        }
         if (tipoCartao === 'C') {
           lb.valorCredito += valor;
           lb.qtdCredito += qtd;
-          if (modoParcela === 'PARCELADO') {
+          if (parcFaixa >= 2 || modoParcela === 'PARCELADO') {
             lb.valorCreditoParcelado += valor;
             lb.qtdCreditoParcelado += qtd;
+            if (parcFaixa >= 3) {
+              lb.valorCredito3xMais += valor;
+              lb.qtdCredito3xMais += qtd;
+            } else {
+              lb.valorCredito2x += valor;
+              lb.qtdCredito2x += qtd;
+            }
           } else {
             lb.valorCreditoVista += valor;
             lb.qtdCreditoVista += qtd;
@@ -1799,6 +1960,10 @@ app.post('/api/system/users/delete', (req, res) => {
         } else {
           lb.valorDebito += valor;
           lb.qtdDebito += qtd;
+          if (norm.categoria !== 'PIX' && norm.categoria !== 'ALIMENTACAO') {
+            lb.valorDebitoCartao += valor;
+            lb.qtdDebitoCartao += qtd;
+          }
         }
         if (flagBaixada === 'T') {
           lb.valorRecebido += valor;
@@ -1809,15 +1974,17 @@ app.post('/api/system/users/delete', (req, res) => {
         }
       });
 
-      const perc = (v, t = totalGeral) => t > 0 ? Number(((v / t) * 100).toFixed(1)) : 0;
+      const perc = (v, t = totalGeral) => t > 0 ? Number(((v / t) * 100).toFixed(2)) : 0;
 
       const formatBandeira = (b, baseTotal) => {
-        const { _somaPrazo, _lojasMap, ...rest } = b;
+        const { _somaPrazo, _lojasMap, _subMap, ...rest } = b;
         const lojasArr = Object.values(_lojasMap || {})
           .map(l => ({ ...l, percentual: perc(l.valor, b.valor) }))
           .sort((a, c) => c.valor - a.valor);
+        const subBandeiras = Object.values(_subMap || {}).sort((a, c) => c.valor - a.valor);
         return {
           ...rest,
+          subBandeiras,
           percentual: perc(b.valor, baseTotal),
           ticketMedio: b.qtd > 0 ? Number((b.valor / b.qtd).toFixed(2)) : 0,
           prazoMedioDias: b.qtd > 0 ? Math.round(_somaPrazo / b.qtd) : 0,
@@ -1874,11 +2041,36 @@ app.post('/api/system/users/delete', (req, res) => {
             ticketMedio: qtdCreditoParcelado > 0 ? Number((totalCreditoParcelado / qtdCreditoParcelado).toFixed(2)) : 0,
             maxParcelas: maxParcelasGeral
           },
+          credito2x: {
+            valor: totalCredito2x,
+            qtd: qtdCredito2x,
+            percentual: perc(totalCredito2x)
+          },
+          credito3xMais: {
+            valor: totalCredito3xMais,
+            qtd: qtdCredito3xMais,
+            percentual: perc(totalCredito3xMais)
+          },
           debito: {
             valor: totalDebito,
             qtd: qtdDebito,
             percentual: perc(totalDebito),
             ticketMedio: qtdDebito > 0 ? Number((totalDebito / qtdDebito).toFixed(2)) : 0
+          },
+          debitoCartao: {
+            valor: totalDebitoCartao,
+            qtd: qtdDebitoCartao,
+            percentual: perc(totalDebitoCartao)
+          },
+          pix: {
+            valor: totalPix,
+            qtd: qtdPix,
+            percentual: perc(totalPix)
+          },
+          alimentacao: {
+            valor: totalAlimentacao,
+            qtd: qtdAlimentacao,
+            percentual: perc(totalAlimentacao)
           }
         },
         conciliacao: {
@@ -1916,7 +2108,7 @@ app.post('/api/system/users/delete', (req, res) => {
   // DETALHAMENTO DE TRANSAÇÕES / CUPONS TEF DE UMA BANDEIRA ESPECÍFICA
   app.get('/api/vendas/bandeiras/transacoes', async (req, res) => {
     try {
-      const { idBandeira, idEmpresa, startDate, endDate, tipoCartao, status, limit = 150 } = req.query;
+      const { idBandeira, idsBandeira, idEmpresa, startDate, endDate, tipoCartao, status, limit = 150 } = req.query;
       const hoje = new Date().toISOString().split('T')[0];
       const d30 = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString().split('T')[0];
       const startD = startDate || d30;
@@ -1928,7 +2120,8 @@ app.post('/api/system/users/delete', (req, res) => {
           CR.IDEMPRESA,
           COALESCE(E.NOMEFANTASIA, 'Loja ' || RTRIM(CHAR(CR.IDEMPRESA))) AS NOME_LOJA,
           CR.IDBANDEIRA,
-          TRIM(COALESCE(B.DESCRICAO, 'Bandeira ' || RTRIM(CHAR(CR.IDBANDEIRA)))) AS NOME_BANDEIRA,
+          TRIM(COALESCE(NULLIF(TRIM(AB.DESCRINSTITUICAO), ''), B.DESCRICAO, 'Bandeira ' || RTRIM(CHAR(CR.IDBANDEIRA)))) AS NOME_BANDEIRA,
+          TRIM(COALESCE(A.DESCRADMINISTRADORA, '')) AS NOME_ADM,
           CHAR(CR.DTMOVIMENTO) AS DATA_MOVIMENTO,
           CHAR(CR.DTVENCIMENTO) AS DATA_VENCIMENTO,
           CHAR(CR.DTULTIMOPAGAMENTO) AS DATA_PAGAMENTO,
@@ -1943,6 +2136,12 @@ app.post('/api/system/users/delete', (req, res) => {
           TRIM(COALESCE(CR.CODAUTORIZACAOSITEF, '')) AS AUTORIZACAO_SITEF,
           CR.NRCARD
         FROM DBA.CONTAS_RECEBER CR
+        LEFT JOIN DBA.ADMINISTRADORAS_BANDEIRA AB
+          ON AB.IDEMPRESA = CR.IDEMPRESA
+          AND AB.IDADMINISTRADORA = CR.IDADMINISTRADORA
+          AND AB.IDBANDEIRA = CR.IDBANDEIRA
+        LEFT JOIN DBA.ADMINISTRADORAS A
+          ON A.IDADMINISTRADORA = CR.IDADMINISTRADORA
         LEFT JOIN DBA.BANDEIRAS B ON B.CODBANDEIRA = CR.IDBANDEIRA
         LEFT JOIN DBA.VW_GEA_EMPRESA E ON E.IDEMPRESA = CR.IDEMPRESA
         WHERE CR.DTMOVIMENTO BETWEEN ? AND ?
@@ -1950,7 +2149,16 @@ app.post('/api/system/users/delete', (req, res) => {
           AND CR.IDBANDEIRA > 0
       `;
       const params = [startD, endD];
-      if (idBandeira && idBandeira !== 'todas') {
+      if (idsBandeira) {
+        const list = String(idsBandeira)
+          .split(',')
+          .map(x => parseInt(x.trim(), 10))
+          .filter(x => Number.isFinite(x) && x > 0);
+        if (list.length > 0) {
+          sql += ` AND CR.IDBANDEIRA IN (${list.map(() => '?').join(',')})`;
+          params.push(...list);
+        }
+      } else if (idBandeira && idBandeira !== 'todas') {
         sql += ' AND CR.IDBANDEIRA = ?';
         params.push(parseInt(idBandeira));
       }
@@ -2848,6 +3056,152 @@ app.get('/api/vendas-margem-departamento', async (req, res) => {
 
 // Cache em memória para o comparativo de 3 meses (TTL: 5 min)
 let comparativo3MesesCache = { timestamp: 0, data: {} };
+
+// Comparativo diário de vendas: mesmo dia do mês lado a lado nos últimos N meses
+app.get('/api/vendas/comparativo-diario', async (req, res) => {
+  try {
+    const { idEmpresa } = req.query;
+    const qtdMeses = Math.min(6, Math.max(2, parseInt(req.query.meses, 10) || 3));
+    const SEMANA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+    const MESES_ABREV = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+    const pad = (n) => String(n).padStart(2, '0');
+
+    const hoje = new Date();
+    let refAno = hoje.getFullYear();
+    let refMes = hoje.getMonth() + 1;
+    if (/^\d{4}-\d{2}$/.test(String(req.query.refMes || ''))) {
+      refAno = parseInt(String(req.query.refMes).slice(0, 4), 10);
+      refMes = parseInt(String(req.query.refMes).slice(5, 7), 10);
+    }
+    const refEhMesAtual = refAno === hoje.getFullYear() && refMes === (hoje.getMonth() + 1);
+
+    // Meses do mais antigo para o mais recente
+    const meses = [];
+    for (let i = qtdMeses - 1; i >= 0; i--) {
+      const d = new Date(refAno, refMes - 1 - i, 1);
+      const ano = d.getFullYear();
+      const mes = d.getMonth() + 1;
+      meses.push({
+        key: `${ano}-${pad(mes)}`,
+        ano,
+        mes,
+        label: `${MESES_ABREV[mes - 1]}/${String(ano).slice(2)}`,
+        diasNoMes: new Date(ano, mes, 0).getDate()
+      });
+    }
+
+    const startDate = `${meses[0].key}-01`;
+    const endDate = `${meses[meses.length - 1].key}-${pad(meses[meses.length - 1].diasNoMes)}`;
+
+    let sql = `
+      SELECT
+        YEAR(V.DTMOVIMENTO) AS ANO,
+        MONTH(V.DTMOVIMENTO) AS MES,
+        DAY(V.DTMOVIMENTO) AS DIA,
+        SUM(CAST(V.VALTOTLIQUIDO AS DECIMAL(15,2))) AS TOTAL,
+        COUNT(DISTINCT V.NUMNOTA) AS NOTAS
+      FROM DBA.VW_GEA_VENDAS_DIARIAS V
+      WHERE V.DTMOVIMENTO BETWEEN ? AND ?
+    `;
+    const params = [startDate, endDate];
+    if (idEmpresa && idEmpresa !== 'todas' && idEmpresa !== 'all') {
+      sql += ' AND V.IDEMPRESA = ?';
+      params.push(parseInt(idEmpresa, 10));
+    }
+    sql += `
+      GROUP BY YEAR(V.DTMOVIMENTO), MONTH(V.DTMOVIMENTO), DAY(V.DTMOVIMENTO)
+      ORDER BY 1, 2, 3
+      WITH UR
+    `;
+    const rows = await queryDB(sql, params);
+
+    // valores[key][dia] = { valor, notas }
+    const valores = {};
+    meses.forEach(m => { valores[m.key] = {}; });
+    (rows || []).forEach(r => {
+      const key = `${Number(r.ANO)}-${pad(Number(r.MES))}`;
+      if (!valores[key]) return;
+      valores[key][Number(r.DIA)] = {
+        valor: Number(r.TOTAL) || 0,
+        notas: Number(r.NOTAS) || 0
+      };
+    });
+
+    // Dia de corte para comparar "mesmo período": se o mês de referência é o atual, vai até ontem
+    const diaCorte = refEhMesAtual
+      ? Math.max(1, hoje.getDate() - 1)
+      : meses[meses.length - 1].diasNoMes;
+
+    const maxDias = Math.max(...meses.map(m => m.diasNoMes));
+    const dias = [];
+    for (let dia = 1; dia <= maxDias; dia++) {
+      const celulas = {};
+      const comValor = [];
+      meses.forEach(m => {
+        if (dia > m.diasNoMes) { celulas[m.key] = null; return; }
+        const v = valores[m.key][dia];
+        const semana = SEMANA[new Date(m.ano, m.mes - 1, dia).getDay()];
+        if (v && v.valor > 0) {
+          celulas[m.key] = { valor: v.valor, notas: v.notas, semana };
+          // Dia em andamento do mês atual não entra em maior/menor/média
+          const emAndamento = refEhMesAtual && m.key === meses[meses.length - 1].key && dia >= hoje.getDate();
+          if (!emAndamento) comValor.push({ key: m.key, valor: v.valor });
+        } else {
+          celulas[m.key] = { valor: 0, notas: 0, semana };
+        }
+      });
+      const media = comValor.length > 0
+        ? comValor.reduce((s, x) => s + x.valor, 0) / comValor.length
+        : 0;
+      const maior = comValor.length > 1 ? comValor.reduce((a, b) => (b.valor > a.valor ? b : a)).key : null;
+      const menor = comValor.length > 1 ? comValor.reduce((a, b) => (b.valor < a.valor ? b : a)).key : null;
+      dias.push({ dia, celulas, media: Number(media.toFixed(2)), maior, menor });
+    }
+
+    const resumoMeses = meses.map((m, idx) => {
+      const ehRefAtual = refEhMesAtual && idx === meses.length - 1;
+      const diasMes = Object.entries(valores[m.key])
+        .map(([d, v]) => ({ dia: Number(d), valor: v.valor, notas: v.notas }))
+        .filter(x => x.valor > 0);
+      // Dia em andamento fica fora das estatísticas de fechamento
+      const diasFechados = ehRefAtual ? diasMes.filter(x => x.dia < hoje.getDate()) : diasMes;
+      const total = diasMes.reduce((s, x) => s + x.valor, 0);
+      const totalFechado = diasFechados.reduce((s, x) => s + x.valor, 0);
+      const totalAteCorte = diasMes.filter(x => x.dia <= diaCorte).reduce((s, x) => s + x.valor, 0);
+      const notas = diasMes.reduce((s, x) => s + x.notas, 0);
+      const melhor = diasFechados.length ? diasFechados.reduce((a, b) => (b.valor > a.valor ? b : a)) : null;
+      const pior = diasFechados.length ? diasFechados.reduce((a, b) => (b.valor < a.valor ? b : a)) : null;
+      return {
+        key: m.key,
+        label: m.label,
+        ano: m.ano,
+        mes: m.mes,
+        diasNoMes: m.diasNoMes,
+        parcial: ehRefAtual,
+        total: Number(total.toFixed(2)),
+        totalAteCorte: Number(totalAteCorte.toFixed(2)),
+        diasComVenda: diasMes.length,
+        mediaDiaria: diasFechados.length ? Number((totalFechado / diasFechados.length).toFixed(2)) : 0,
+        notas,
+        ticketMedio: notas > 0 ? Number((total / notas).toFixed(2)) : 0,
+        melhorDia: melhor ? { dia: melhor.dia, valor: melhor.valor, semana: SEMANA[new Date(m.ano, m.mes - 1, melhor.dia).getDay()] } : null,
+        piorDia: pior ? { dia: pior.dia, valor: pior.valor, semana: SEMANA[new Date(m.ano, m.mes - 1, pior.dia).getDay()] } : null
+      };
+    });
+
+    res.json({
+      periodo: { startDate, endDate },
+      idEmpresa: idEmpresa || 'todas',
+      diaCorte,
+      mesAtualParcial: refEhMesAtual,
+      meses: resumoMeses,
+      dias
+    });
+  } catch (err) {
+    console.error('Erro /api/vendas/comparativo-diario:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
 
 app.get('/api/vendas-margem-comparativo-3meses', async (req, res) => {
   try {
@@ -3965,34 +4319,64 @@ const DRE_GROUP_LABELS = {
 
 app.get('/api/contabilidade/dre-comparativo', async (req, res) => {
   try {
-    const { idEmpresa = 'todas', meses = '3' } = req.query;
-    const qtdMesesFechados = Math.min(6, Math.max(1, parseInt(meses) || 3));
+    const { idEmpresa = 'todas', meses = '3', startDate, endDate } = req.query;
+    const qtdMesesFechados = Math.min(12, Math.max(1, parseInt(meses) || 3));
+    const hasCustomRange = /^\d{4}-\d{2}-\d{2}$/.test(String(startDate || '')) && /^\d{4}-\d{2}-\d{2}$/.test(String(endDate || ''));
 
     const now = new Date();
-    const startRef = new Date(now.getFullYear(), now.getMonth() - qtdMesesFechados, 1);
-    const startStr = `${startRef.getFullYear()}-${String(startRef.getMonth() + 1).padStart(2, '0')}-01`;
-
     const MESES_PT = ['', 'Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
     const periodos = [];
-    for (let i = qtdMesesFechados; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const ano = d.getFullYear();
-      const mes = d.getMonth() + 1;
-      const isCurrent = i === 0;
-      periodos.push({
-        key: `m_${ano}_${mes}`,
-        anoMes: `${ano}-${String(mes).padStart(2, '0')}`,
-        ano,
-        mes,
-        isCurrent,
-        label: isCurrent
-          ? `${MESES_PT[mes]}/${ano} (Parcial)`
-          : `${MESES_PT[mes]}/${ano}`
-      });
+    let startStr = '';
+    let endStr = '';
+
+    if (hasCustomRange) {
+      startStr = String(startDate);
+      endStr = String(endDate);
+      const [y1, m1] = startStr.split('-').map(Number);
+      const [y2, m2] = endStr.split('-').map(Number);
+      let cy = y1, cm = m1;
+      let guard = 0;
+      while ((cy < y2 || (cy === y2 && cm <= m2)) && guard < 24) {
+        guard++;
+        const isCurrent = cy === now.getFullYear() && cm === (now.getMonth() + 1);
+        periodos.push({
+          key: `m_${cy}_${cm}`,
+          anoMes: `${cy}-${String(cm).padStart(2, '0')}`,
+          ano: cy,
+          mes: cm,
+          isCurrent: false,
+          label: `${MESES_PT[cm]}/${cy}`
+        });
+        cm++;
+        if (cm > 12) { cm = 1; cy++; }
+      }
+    } else {
+      const startRef = new Date(now.getFullYear(), now.getMonth() - qtdMesesFechados, 1);
+      startStr = `${startRef.getFullYear()}-${String(startRef.getMonth() + 1).padStart(2, '0')}-01`;
+      for (let i = qtdMesesFechados; i >= 0; i--) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        const ano = d.getFullYear();
+        const mes = d.getMonth() + 1;
+        const isCurrent = i === 0;
+        periodos.push({
+          key: `m_${ano}_${mes}`,
+          anoMes: `${ano}-${String(mes).padStart(2, '0')}`,
+          ano,
+          mes,
+          isCurrent,
+          label: isCurrent
+            ? `${MESES_PT[mes]}/${ano} (Parcial)`
+            : `${MESES_PT[mes]}/${ano}`
+        });
+      }
     }
 
     const isFiltered = idEmpresa && idEmpresa !== 'todas';
     const empFilterInt = isFiltered ? parseInt(idEmpresa) : null;
+    const dateWhereEA = hasCustomRange ? 'EA.DTMOVIMENTO BETWEEN ? AND ?' : 'EA.DTMOVIMENTO >= ?';
+    const dateParamsEA = hasCustomRange ? [startStr, endStr] : [startStr];
+    const dateWhereM = hasCustomRange ? 'M.DTMOVIMENTO BETWEEN ? AND ?' : 'M.DTMOVIMENTO >= ?';
+    const dateParamsM = hasCustomRange ? [startStr, endStr] : [startStr];
 
     const [empresasRows, vendasRows, despRows] = await Promise.all([
       queryDB(`SELECT IDEMPRESA, TRIM(NOMEFANTASIA) AS DESCREMPRESA FROM DBA.VW_GEA_EMPRESA ORDER BY IDEMPRESA WITH UR`).catch(() => []),
@@ -4011,12 +4395,12 @@ app.get('/api/contabilidade/dre-comparativo', async (req, res) => {
           SUM(EA.VALCOFINS) AS COFINS
         FROM DBA.ESTOQUE_ANALITICO EA
         JOIN DBA.OPERACAO_INTERNA OP ON OP.IDOPERACAO = EA.IDOPERACAO
-        WHERE EA.DTMOVIMENTO >= ?
+        WHERE ${dateWhereEA}
           AND OP.TIPOMOVIMENTO = 'V'
         GROUP BY YEAR(EA.DTMOVIMENTO), MONTH(EA.DTMOVIMENTO), EA.IDEMPRESA
         ORDER BY ANO, MES, EA.IDEMPRESA
         WITH UR
-      `, [startStr]),
+      `, dateParamsEA),
       queryDB(`
         SELECT
           YEAR(M.DTMOVIMENTO) AS ANO,
@@ -4028,12 +4412,12 @@ app.get('/api/contabilidade/dre-comparativo', async (req, res) => {
           SUM(CASE WHEN M.TIPONATUREZALCTO = 'D' THEN M.VALLANCAMENTO ELSE -M.VALLANCAMENTO END) AS VALOR
         FROM DBA.CONTABIL_MOVIMENTO M
         JOIN DBA.CONTABIL_PLANO_CONTAS P ON P.IDCTACONTABIL = M.IDCTACONTABIL
-        WHERE M.DTMOVIMENTO >= ?
+        WHERE ${dateWhereM}
           AND P.CLASSIFICACAO LIKE '42%'
         GROUP BY YEAR(M.DTMOVIMENTO), MONTH(M.DTMOVIMENTO), COALESCE(M.IDEMPRESA, 1), P.CLASSIFICACAO, P.DESCRCTACONTABIL
         ORDER BY P.CLASSIFICACAO, ANO, MES, IDEMPRESA
         WITH UR
-      `, [startStr]).catch(() => [])
+      `, dateParamsM).catch(() => [])
     ]);
 
     const lojasList = (empresasRows || []).map(e => ({
@@ -4204,10 +4588,170 @@ app.get('/api/contabilidade/dre-comparativo', async (req, res) => {
   }
 });
 
+// 4B. Drill-down Nível 3 da DRE: Seções / Departamentos por Loja e Mês
+app.get('/api/contabilidade/dre-secoes', async (req, res) => {
+  try {
+    const { idEmpresa = 'todas', meses = '3', startDate, endDate } = req.query;
+    const qtdMesesFechados = Math.min(12, Math.max(1, parseInt(meses) || 3));
+    const hasCustomRange = /^\d{4}-\d{2}-\d{2}$/.test(String(startDate || '')) && /^\d{4}-\d{2}-\d{2}$/.test(String(endDate || ''));
+    const now = new Date();
+    const startRef = new Date(now.getFullYear(), now.getMonth() - qtdMesesFechados, 1);
+    const startStr = hasCustomRange ? String(startDate) : `${startRef.getFullYear()}-${String(startRef.getMonth() + 1).padStart(2, '0')}-01`;
+
+    let whereEmp = '';
+    const params = hasCustomRange ? [startStr, String(endDate)] : [startStr];
+    const dateCond = hasCustomRange ? 'EA.DTMOVIMENTO BETWEEN ? AND ?' : 'EA.DTMOVIMENTO >= ?';
+    if (idEmpresa && idEmpresa !== 'todas' && idEmpresa !== 'all') {
+      whereEmp = ' AND EA.IDEMPRESA = ?';
+      params.push(parseInt(idEmpresa, 10));
+    }
+
+    const rows = await queryDB(`
+      SELECT
+        YEAR(EA.DTMOVIMENTO) AS ANO,
+        MONTH(EA.DTMOVIMENTO) AS MES,
+        EA.IDEMPRESA,
+        COALESCE(PR.IDSECAO, 0) AS IDSECAO,
+        COALESCE(TRIM(S.DESCRSECAO), 'OUTROS / SEM SECAO') AS SECAO,
+        SUM(EA.VALTOTBRUTO) AS FAT_BRUTO,
+        SUM(EA.VALDESCONTOPRO) AS DESCONTOS,
+        SUM(EA.VALTOTLIQUIDO) AS FAT_LIQUIDO,
+        SUM(EA.VALLUCRO) AS LUCRO_BRUTO,
+        SUM(EA.VALTOTLIQUIDO - COALESCE(EA.VALLUCRO, 0)) AS CMV,
+        SUM(COALESCE(EA.VALICMS, 0) + COALESCE(EA.VALPIS, 0) + COALESCE(EA.VALCOFINS, 0)) AS IMPOSTOS
+      FROM DBA.ESTOQUE_ANALITICO EA
+      JOIN DBA.OPERACAO_INTERNA OP ON OP.IDOPERACAO = EA.IDOPERACAO
+      LEFT JOIN DBA.PRODUTO PR ON PR.IDPRODUTO = EA.IDPRODUTO
+      LEFT JOIN DBA.SECAO S ON S.IDSECAO = PR.IDSECAO
+      WHERE ${dateCond}
+        AND OP.TIPOMOVIMENTO = 'V'
+        ${whereEmp}
+      GROUP BY YEAR(EA.DTMOVIMENTO), MONTH(EA.DTMOVIMENTO), EA.IDEMPRESA, COALESCE(PR.IDSECAO, 0), COALESCE(TRIM(S.DESCRSECAO), 'OUTROS / SEM SECAO')
+      WITH UR
+    `, params);
+
+    const secMap = {};
+    for (const r of (rows || [])) {
+      const emp = Number(r.IDEMPRESA);
+      const idSec = Number(r.IDSECAO) || 0;
+      const key = `${emp}_${idSec}`;
+      const mKey = `m_${r.ANO}_${r.MES}`;
+      if (!secMap[key]) {
+        secMap[key] = {
+          idEmpresa: emp,
+          idSecao: idSec,
+          secao: fixEncoding(String(r.SECAO || 'OUTROS').trim()),
+          meses: {}
+        };
+      }
+      const fb = Number(r.FAT_BRUTO) || 0;
+      const desc = Number(r.DESCONTOS) || 0;
+      const fl = Number(r.FAT_LIQUIDO) || 0;
+      const lb = Number(r.LUCRO_BRUTO) || 0;
+      const cmv = Number(r.CMV) || 0;
+      const imp = Number(r.IMPOSTOS) || 0;
+      secMap[key].meses[mKey] = {
+        fatBruto: fb,
+        descontos: desc,
+        fatLiquido: fl,
+        cmv,
+        lucroBruto: lb,
+        impostosVenda: imp,
+        margemAposImp: lb - imp
+      };
+    }
+
+    res.json({ secoes: Object.values(secMap) });
+  } catch (err) {
+    console.error('[DRE Secoes Error]:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 4B. Drill-down Nível 3 da DRE: Seções / Departamentos por Loja e Mês
+app.get('/api/contabilidade/dre-secoes', async (req, res) => {
+  try {
+    const { idEmpresa = 'todas', meses = '3', startDate, endDate } = req.query;
+    const qtdMesesFechados = Math.min(12, Math.max(1, parseInt(meses) || 3));
+    const hasCustomRange = /^\d{4}-\d{2}-\d{2}$/.test(String(startDate || '')) && /^\d{4}-\d{2}-\d{2}$/.test(String(endDate || ''));
+    const now = new Date();
+    const startRef = new Date(now.getFullYear(), now.getMonth() - qtdMesesFechados, 1);
+    const startStr = hasCustomRange ? String(startDate) : `${startRef.getFullYear()}-${String(startRef.getMonth() + 1).padStart(2, '0')}-01`;
+
+    let whereEmp = '';
+    const params = hasCustomRange ? [startStr, String(endDate)] : [startStr];
+    const dateCond = hasCustomRange ? 'EA.DTMOVIMENTO BETWEEN ? AND ?' : 'EA.DTMOVIMENTO >= ?';
+    if (idEmpresa && idEmpresa !== 'todas' && idEmpresa !== 'all') {
+      whereEmp = ' AND EA.IDEMPRESA = ?';
+      params.push(parseInt(idEmpresa, 10));
+    }
+
+    const rows = await queryDB(`
+      SELECT
+        YEAR(EA.DTMOVIMENTO) AS ANO,
+        MONTH(EA.DTMOVIMENTO) AS MES,
+        EA.IDEMPRESA,
+        COALESCE(PR.IDSECAO, 0) AS IDSECAO,
+        COALESCE(TRIM(S.DESCRSECAO), 'OUTROS / SEM SECAO') AS SECAO,
+        SUM(EA.VALTOTBRUTO) AS FAT_BRUTO,
+        SUM(EA.VALDESCONTOPRO) AS DESCONTOS,
+        SUM(EA.VALTOTLIQUIDO) AS FAT_LIQUIDO,
+        SUM(EA.VALLUCRO) AS LUCRO_BRUTO,
+        SUM(EA.VALTOTLIQUIDO - COALESCE(EA.VALLUCRO, 0)) AS CMV,
+        SUM(COALESCE(EA.VALICMS, 0) + COALESCE(EA.VALPIS, 0) + COALESCE(EA.VALCOFINS, 0)) AS IMPOSTOS
+      FROM DBA.ESTOQUE_ANALITICO EA
+      JOIN DBA.OPERACAO_INTERNA OP ON OP.IDOPERACAO = EA.IDOPERACAO
+      LEFT JOIN DBA.PRODUTO PR ON PR.IDPRODUTO = EA.IDPRODUTO
+      LEFT JOIN DBA.SECAO S ON S.IDSECAO = PR.IDSECAO
+      WHERE ${dateCond}
+        AND OP.TIPOMOVIMENTO = 'V'
+        ${whereEmp}
+      GROUP BY YEAR(EA.DTMOVIMENTO), MONTH(EA.DTMOVIMENTO), EA.IDEMPRESA, COALESCE(PR.IDSECAO, 0), COALESCE(TRIM(S.DESCRSECAO), 'OUTROS / SEM SECAO')
+      WITH UR
+    `, params);
+
+    const secMap = {};
+    for (const r of (rows || [])) {
+      const emp = Number(r.IDEMPRESA);
+      const idSec = Number(r.IDSECAO) || 0;
+      const key = `${emp}_${idSec}`;
+      const mKey = `m_${r.ANO}_${r.MES}`;
+      if (!secMap[key]) {
+        secMap[key] = {
+          idEmpresa: emp,
+          idSecao: idSec,
+          secao: fixEncoding(String(r.SECAO || 'OUTROS').trim()),
+          meses: {}
+        };
+      }
+      const fb = Number(r.FAT_BRUTO) || 0;
+      const desc = Number(r.DESCONTOS) || 0;
+      const fl = Number(r.FAT_LIQUIDO) || 0;
+      const lb = Number(r.LUCRO_BRUTO) || 0;
+      const cmv = Number(r.CMV) || 0;
+      const imp = Number(r.IMPOSTOS) || 0;
+      secMap[key].meses[mKey] = {
+        fatBruto: fb,
+        descontos: desc,
+        fatLiquido: fl,
+        cmv,
+        lucroBruto: lb,
+        impostosVenda: imp,
+        margemAposImp: lb - imp
+      };
+    }
+
+    res.json({ secoes: Object.values(secMap) });
+  } catch (err) {
+    console.error('[DRE Secoes Error]:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // 5. Lançamentos Individuais de Despesas (42*) para Auditoria no Painel
 app.get('/api/contabilidade/despesas-lancamentos', async (req, res) => {
   try {
-    const { idEmpresa = 'todas', anoMes, classificacao, grupo, busca, limit = '500' } = req.query;
+    const { idEmpresa = 'todas', anoMes, startDate, endDate, classificacao, grupo, busca, limit = '500' } = req.query;
     const now = new Date();
     const startRef = new Date(now.getFullYear(), now.getMonth() - 3, 1);
     const defaultStart = `${startRef.getFullYear()}-${String(startRef.getMonth() + 1).padStart(2, '0')}-01`;
@@ -4215,7 +4759,10 @@ app.get('/api/contabilidade/despesas-lancamentos', async (req, res) => {
     let where = `WHERE P.CLASSIFICACAO LIKE '42%'`;
     const params = [];
 
-    if (anoMes && /^\d{4}-\d{2}$/.test(String(anoMes))) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(startDate || '')) && /^\d{4}-\d{2}-\d{2}$/.test(String(endDate || ''))) {
+      where += ` AND M.DTMOVIMENTO BETWEEN ? AND ?`;
+      params.push(String(startDate), String(endDate));
+    } else if (anoMes && /^\d{4}-\d{2}$/.test(String(anoMes))) {
       const [y, m] = String(anoMes).split('-').map(Number);
       const lastDay = new Date(y, m, 0).getDate();
       where += ` AND M.DTMOVIMENTO BETWEEN ? AND ?`;

@@ -37,6 +37,9 @@ interface BandeiraLojaDist {
 interface BandeiraItem {
   id: number;
   nome: string;
+  categoria?: "CARTAO" | "PIX" | "ALIMENTACAO" | "OUTROS";
+  idsBandeira?: number[];
+  subBandeiras?: { id: number; nomeOriginal: string; adm: string; valor: number; qtd: number }[];
   valor: number;
   qtd: number;
   percentual: number;
@@ -47,9 +50,19 @@ interface BandeiraItem {
   qtdCreditoVista?: number;
   valorCreditoParcelado?: number;
   qtdCreditoParcelado?: number;
+  valorCredito2x?: number;
+  qtdCredito2x?: number;
+  valorCredito3xMais?: number;
+  qtdCredito3xMais?: number;
   maxParcelas?: number;
   valorDebito?: number;
   qtdDebito?: number;
+  valorDebitoCartao?: number;
+  qtdDebitoCartao?: number;
+  valorPix?: number;
+  qtdPix?: number;
+  valorAlimentacao?: number;
+  qtdAlimentacao?: number;
   valorRecebido?: number;
   qtdRecebido?: number;
   valorAberto?: number;
@@ -194,6 +207,7 @@ const getBandeiraStyle = (nome: string) => {
     };
   }
   if (
+    n.includes("ALIMENT") ||
     n.includes("ALELO") ||
     n.includes("SODEXO") ||
     n.includes("PLUXEE") ||
@@ -404,7 +418,7 @@ export function VendasPorBandeiraModule({
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedLojaFilter, setSelectedLojaFilter] = useState<string>("todas");
   const [filtroModalidade, setFiltroModalidade] = useState<"todas" | "credito" | "debito" | "aberto">("todas");
-  const [viewTab, setViewTab] = useState<"ranking" | "modalidades" | "lojas" | "detalhes">("ranking");
+  const [viewTab, setViewTab] = useState<"matriz" | "ranking" | "modalidades" | "lojas" | "detalhes">("matriz");
   const [expandedLojas, setExpandedLojas] = useState<Record<number, boolean>>({});
 
   // Modal de Raio-X / Transações TEF de uma Bandeira
@@ -466,7 +480,11 @@ export function VendasPorBandeiraModule({
     setLoadingTransacoes(true);
     try {
       const params = new URLSearchParams();
-      params.append("idBandeira", String(bandeira.id));
+      if (bandeira.idsBandeira && bandeira.idsBandeira.length > 0) {
+        params.append("idsBandeira", bandeira.idsBandeira.join(","));
+      } else {
+        params.append("idBandeira", String(bandeira.id));
+      }
       if (selectedLojaFilter && selectedLojaFilter !== "todas") {
         params.append("idEmpresa", selectedLojaFilter);
       }
@@ -816,6 +834,17 @@ export function VendasPorBandeiraModule({
       <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-3 flex-wrap">
         <div className="flex items-center gap-2 flex-wrap">
           <button
+            onClick={() => setViewTab("matriz")}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 ${
+              viewTab === "matriz"
+                ? "bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/25 font-bold"
+                : "text-slate-400 hover:text-white hover:bg-white/5"
+            }`}
+          >
+            <Receipt className="size-3.5" />
+            Planilha Gerencial (Real)
+          </button>
+          <button
             onClick={() => setViewTab("ranking")}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 ${
               viewTab === "ranking"
@@ -902,6 +931,124 @@ export function VendasPorBandeiraModule({
         </div>
       ) : (
         <>
+          {/* TAB 0: PLANILHA GERENCIAL POR BANDEIRA (ESTILO MATRIZ) */}
+          {viewTab === "matriz" && (() => {
+            const matrizRows = filteredResumo;
+            const totDebCartao = matrizRows.reduce((s, b) => s + (b.categoria === "PIX" || b.categoria === "ALIMENTACAO" ? 0 : (b.valorDebitoCartao ?? b.valorDebito ?? 0)), 0);
+            const totCred1x = matrizRows.reduce((s, b) => s + (b.categoria === "PIX" || b.categoria === "ALIMENTACAO" ? 0 : (b.valorCreditoVista || 0)), 0);
+            const totCred2x = matrizRows.reduce((s, b) => s + (b.categoria === "PIX" || b.categoria === "ALIMENTACAO" ? 0 : (b.valorCredito2x ?? b.valorCreditoParcelado ?? 0)), 0);
+            const totCred3x = matrizRows.reduce((s, b) => s + (b.categoria === "PIX" || b.categoria === "ALIMENTACAO" ? 0 : (b.valorCredito3xMais || 0)), 0);
+            const totPix = matrizRows.reduce((s, b) => s + (b.valorPix ?? (b.categoria === "PIX" ? b.valor : 0)), 0);
+            const totAlim = matrizRows.reduce((s, b) => s + (b.valorAlimentacao ?? (b.categoria === "ALIMENTACAO" ? b.valor : 0)), 0);
+            const totGeralMatriz = matrizRows.reduce((s, b) => s + (b.valor || 0), 0);
+            const pct = (v: number) => (totGeralMatriz > 0 ? ((v / totGeralMatriz) * 100).toFixed(2) + "%" : "0.00%");
+            const fmtCell = (v: number) => (v > 0.009 ? fmtCurrency(v) : "—");
+            const lojaHeader = selectedLojaFilter === "todas"
+              ? "TODAS AS LOJAS (REDE SUPER ATACADO)"
+              : (data?.porLoja?.find(l => String(l.id) === String(selectedLojaFilter))?.nome || `LOJA ${selectedLojaFilter}`).toUpperCase();
+
+            return (
+              <div className="glass-strong rounded-2xl border border-white/10 overflow-hidden">
+                <div className="p-4 border-b border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-amber-500/10">
+                  <div>
+                    <h3 className="text-sm font-bold text-amber-300 flex items-center gap-2 uppercase tracking-wide">
+                      <Receipt className="size-4 text-amber-400" />
+                      {lojaHeader} — Resumo por Bandeira e Modalidade
+                    </h3>
+                    <p className="text-xs text-slate-300 mt-0.5">
+                      Nomes reais da tabela <code className="text-amber-200">DBA.ADMINISTRADORAS_BANDEIRA</code> com separação exata entre Débito, Crédito 1x, 2x, 3x+, PIX e Alimentação. Clique na linha para ver os cupons TEF.
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-500/30 text-amber-200 shrink-0">
+                    {matrizRows.length} bandeiras reais
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-amber-500/20 text-amber-200 border-b border-amber-500/30">
+                        <th rowSpan={2} className="py-2.5 px-3 text-left font-bold border-r border-white/10 min-w-[170px]">BANDEIRA</th>
+                        <th rowSpan={2} className="py-2.5 px-3 text-right font-bold border-r border-white/10">DÉBITO</th>
+                        <th colSpan={3} className="py-1.5 px-3 text-center font-bold border-r border-white/10 border-b border-amber-500/20">CRÉDITO</th>
+                        <th rowSpan={2} className="py-2.5 px-3 text-right font-bold border-r border-white/10">PIX</th>
+                        <th rowSpan={2} className="py-2.5 px-3 text-right font-bold border-r border-white/10">ALIMENTAÇÃO</th>
+                        <th rowSpan={2} className="py-2.5 px-3 text-right font-bold bg-sky-500/20 text-sky-200 border-r border-white/10">TOTAL</th>
+                        <th rowSpan={2} className="py-2.5 px-3 text-right font-bold bg-sky-500/20 text-sky-200">%</th>
+                      </tr>
+                      <tr className="bg-amber-500/10 text-amber-100 border-b border-white/10">
+                        <th className="py-1.5 px-3 text-right font-semibold border-r border-white/10">1X</th>
+                        <th className="py-1.5 px-3 text-right font-semibold border-r border-white/10">2X</th>
+                        <th className="py-1.5 px-3 text-right font-semibold border-r border-white/10">3X+</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5 font-mono">
+                      {matrizRows.map((b) => {
+                        const style = getBandeiraStyle(b.nome);
+                        const vDeb = b.categoria === "PIX" || b.categoria === "ALIMENTACAO" ? 0 : (b.valorDebitoCartao ?? b.valorDebito ?? 0);
+                        const v1x = b.categoria === "PIX" || b.categoria === "ALIMENTACAO" ? 0 : (b.valorCreditoVista || 0);
+                        const v2x = b.categoria === "PIX" || b.categoria === "ALIMENTACAO" ? 0 : (b.valorCredito2x ?? b.valorCreditoParcelado ?? 0);
+                        const v3x = b.categoria === "PIX" || b.categoria === "ALIMENTACAO" ? 0 : (b.valorCredito3xMais || 0);
+                        const vPix = b.valorPix ?? (b.categoria === "PIX" ? b.valor : 0);
+                        const vAlim = b.valorAlimentacao ?? (b.categoria === "ALIMENTACAO" ? b.valor : 0);
+                        const bPct = totGeralMatriz > 0 ? ((b.valor / totGeralMatriz) * 100).toFixed(2) : "0.00";
+
+                        return (
+                          <tr
+                            key={b.nome + b.id}
+                            onClick={() => abrirRaioXBandeira(b)}
+                            className="hover:bg-white/[0.05] transition-colors cursor-pointer"
+                          >
+                            <td className="py-2.5 px-3 font-sans border-r border-white/10">
+                              <div className="flex items-center gap-2">
+                                <span className={`px-2 py-0.5 rounded text-[11px] font-bold border ${style.badgeBg}`}>
+                                  {b.nome}
+                                </span>
+                                <span className="text-[10px] text-slate-500">{fmtNumber(b.qtd)} cx</span>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-right text-cyan-300 border-r border-white/10">{fmtCell(vDeb)}</td>
+                            <td className="py-2.5 px-3 text-right text-indigo-300 border-r border-white/10">{fmtCell(v1x)}</td>
+                            <td className="py-2.5 px-3 text-right text-purple-300 border-r border-white/10">{fmtCell(v2x)}</td>
+                            <td className="py-2.5 px-3 text-right text-amber-300 border-r border-white/10">{fmtCell(v3x)}</td>
+                            <td className="py-2.5 px-3 text-right text-teal-300 border-r border-white/10">{fmtCell(vPix)}</td>
+                            <td className="py-2.5 px-3 text-right text-lime-300 border-r border-white/10">{fmtCell(vAlim)}</td>
+                            <td className="py-2.5 px-3 text-right font-bold text-white bg-sky-500/5 border-r border-white/10">{fmtCurrency(b.valor)}</td>
+                            <td className="py-2.5 px-3 text-right font-bold text-sky-300 bg-sky-500/5">{bPct}%</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot className="font-mono">
+                      <tr className="border-t-2 border-sky-500/40 bg-sky-500/15 font-bold text-white">
+                        <td className="py-2.5 px-3 font-sans uppercase text-sky-200 border-r border-white/10">TOTAL</td>
+                        <td className="py-2.5 px-3 text-right text-cyan-200 border-r border-white/10">{fmtCurrency(totDebCartao)}</td>
+                        <td className="py-2.5 px-3 text-right text-indigo-200 border-r border-white/10">{fmtCurrency(totCred1x)}</td>
+                        <td className="py-2.5 px-3 text-right text-purple-200 border-r border-white/10">{fmtCurrency(totCred2x)}</td>
+                        <td className="py-2.5 px-3 text-right text-amber-200 border-r border-white/10">{fmtCurrency(totCred3x)}</td>
+                        <td className="py-2.5 px-3 text-right text-teal-200 border-r border-white/10">{fmtCurrency(totPix)}</td>
+                        <td className="py-2.5 px-3 text-right text-lime-200 border-r border-white/10">{fmtCurrency(totAlim)}</td>
+                        <td className="py-2.5 px-3 text-right text-emerald-300 text-sm border-r border-white/10">{fmtCurrency(totGeralMatriz)}</td>
+                        <td className="py-2.5 px-3 text-right text-sky-200">100,00%</td>
+                      </tr>
+                      <tr className="border-t border-white/10 bg-sky-500/10 font-bold text-sky-200">
+                        <td className="py-2 px-3 font-sans uppercase border-r border-white/10">% PARTICIPAÇÃO</td>
+                        <td className="py-2 px-3 text-right border-r border-white/10">{pct(totDebCartao)}</td>
+                        <td className="py-2 px-3 text-right border-r border-white/10">{pct(totCred1x)}</td>
+                        <td className="py-2 px-3 text-right border-r border-white/10">{pct(totCred2x)}</td>
+                        <td className="py-2 px-3 text-right border-r border-white/10">{pct(totCred3x)}</td>
+                        <td className="py-2 px-3 text-right border-r border-white/10">{pct(totPix)}</td>
+                        <td className="py-2 px-3 text-right border-r border-white/10">{pct(totAlim)}</td>
+                        <td className="py-2 px-3 text-right border-r border-white/10">100,00%</td>
+                        <td className="py-2 px-3 text-right">—</td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* TAB 1: RANKING DETALHADO POR BANDEIRA */}
           {viewTab === "ranking" && (
             <div className="glass-strong rounded-2xl p-5 border border-white/10 flex flex-col gap-4">

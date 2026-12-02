@@ -4,6 +4,7 @@ import { Sidebar } from "@/components/executive/Sidebar";
 import { KpiCards } from "@/components/executive/KpiCards";
 const PaymentMethodsCard = lazy(() => import("@/components/executive/PaymentMethodsCard").then(m => ({ default: m.PaymentMethodsCard })));
 const VendasPorBandeiraModule = lazy(() => import("@/components/executive/VendasPorBandeiraModule").then(m => ({ default: m.VendasPorBandeiraModule })));
+const ComparativoDiarioModule = lazy(() => import("@/components/executive/ComparativoDiarioModule").then(m => ({ default: m.ComparativoDiarioModule })));
 const DepartmentMarginPanel = lazy(() => import("@/components/executive/DepartmentMarginPanel").then(m => ({ default: m.DepartmentMarginPanel })));
 const StoreRanking = lazy(() => import("@/components/executive/StoreRanking").then(m => ({ default: m.StoreRanking })));
 const CategoryBreakdown = lazy(() => import("@/components/executive/CategoryBreakdown").then(m => ({ default: m.CategoryBreakdown })));
@@ -560,6 +561,11 @@ function Dashboard() {
           />
         )}
 
+        {/* Comparativo Diário de Vendas (3 meses) */}
+        {activeTab === "comparativo-diario" && (
+          <ComparativoDiarioModule selectedStore={selectedStore} />
+        )}
+
         {/* Contas a Pagar / Boletos Tab */}
         {activeTab === "contas-pagar" && (
           <ContasPagarModule selectedStore={selectedStore} />
@@ -766,7 +772,7 @@ function Dashboard() {
         )}
 
         {/* Other Tabs */}
-        {activeTab !== "visao-geral" && activeTab !== "atacarejo" && activeTab !== "vendas-bandeira" && activeTab !== "contas-pagar" && activeTab !== "calendario-pagamentos" && activeTab !== "avarias" && activeTab !== "dre-despesas" && activeTab !== "gestao-usuarios" && activeTab !== "pedidos-compradores" && activeTab !== "central-relatorios" && activeTab !== "compra-venda-fornecedor" && activeTab !== "sugestoes-compras" && activeTab !== "painel-gerente" && activeTab !== "metas-vendas" && activeTab !== "estoque" && activeTab !== "rastreamento" && activeTab !== "financeiro" && activeTab !== "comercial" && activeTab !== "campanhas" && activeTab !== "compras" && activeTab !== "configuracoes" && activeTab !== "gerencial" && activeTab !== "promocoes" && activeTab !== "validade-critica" && activeTab !== "comparar-xml" && activeTab !== "cybertech-admin" && activeTab !== "contabilidade" && activeTab !== "auditor-fiscal" && activeTab !== "rupturas" && activeTab !== "entradas" && activeTab !== "ai-report" && activeTab !== "smartcatalog" && (
+        {activeTab !== "visao-geral" && activeTab !== "atacarejo" && activeTab !== "vendas-bandeira" && activeTab !== "comparativo-diario" && activeTab !== "contas-pagar" && activeTab !== "calendario-pagamentos" && activeTab !== "avarias" && activeTab !== "dre-despesas" && activeTab !== "gestao-usuarios" && activeTab !== "pedidos-compradores" && activeTab !== "central-relatorios" && activeTab !== "compra-venda-fornecedor" && activeTab !== "sugestoes-compras" && activeTab !== "painel-gerente" && activeTab !== "metas-vendas" && activeTab !== "estoque" && activeTab !== "rastreamento" && activeTab !== "financeiro" && activeTab !== "comercial" && activeTab !== "campanhas" && activeTab !== "compras" && activeTab !== "configuracoes" && activeTab !== "gerencial" && activeTab !== "promocoes" && activeTab !== "validade-critica" && activeTab !== "comparar-xml" && activeTab !== "cybertech-admin" && activeTab !== "contabilidade" && activeTab !== "auditor-fiscal" && activeTab !== "rupturas" && activeTab !== "entradas" && activeTab !== "ai-report" && activeTab !== "smartcatalog" && (
           <div className="glass-strong rounded-2xl p-10 text-center flex flex-col justify-center items-center gap-3 min-h-[300px]">
             <Shield className="w-12 h-12 text-slate-400 animate-pulse" />
             <h3 className="font-serif text-lg font-bold text-slate-200">Aba em Desenvolvimento</h3>

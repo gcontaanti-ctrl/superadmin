@@ -2,7 +2,7 @@ import {
   LayoutDashboard, TrendingUp, Package, ShoppingCart, ShoppingBag, Users, Wallet, 
   Building2, Settings, Search, BarChart3, Tag, AlertTriangle, FileCheck, 
   Trophy, ShieldAlert, Scale, Eye, Target, Smartphone, FileSpreadsheet,
-  ShieldCheck, LogOut, CreditCard, ClipboardList, Printer, CalendarDays, AlertOctagon
+  ShieldCheck, LogOut, CreditCard, ClipboardList, Printer, CalendarDays, AlertOctagon, CalendarRange
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useState } from "react";
@@ -17,6 +17,7 @@ export const nav = [
 
   { icon: ShoppingBag, label: "Vendas Atacarejo", id: "atacarejo", group: "Vendas & Comercial" },
   { icon: CreditCard, label: "Vendas por Bandeira", id: "vendas-bandeira", group: "Vendas & Comercial" },
+  { icon: CalendarRange, label: "Comparativo Diário", id: "comparativo-diario", group: "Vendas & Comercial" },
   { icon: TrendingUp, label: "Comercial", id: "comercial", group: "Vendas & Comercial" },
   { icon: Tag, label: "Promoções", id: "promocoes", group: "Vendas & Comercial" },
   { icon: Trophy, label: "Campanhas", id: "campanhas", group: "Vendas & Comercial" },

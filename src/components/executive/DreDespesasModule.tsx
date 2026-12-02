@@ -106,7 +106,7 @@ export function DreDespesasModule({ selectedStore }: DreDespesasModuleProps) {
     setDreSecoesData(null);
     setDreLancMap({});
     setExpandedDreL2({});
-  }, [effectiveStore]);
+  }, [effectiveStore, dreModoPeriodo, dreQtdMeses]);
 
   const ensureDreSecoes = async () => {
     if (dreSecoesData !== null || loadingDreSecoes) return;
@@ -155,6 +155,22 @@ export function DreDespesasModule({ selectedStore }: DreDespesasModuleProps) {
         if (dreModoPeriodo === "data" && dreStartDate && dreEndDate) {
           qs.set("startDate", dreStartDate);
           qs.set("endDate", dreEndDate);
+        } else {
+          const pList: any[] = data?.periodos || [];
+          if (pList.length > 0 && pList[0]?.anoMes && pList[pList.length - 1]?.anoMes) {
+            const firstYm = String(pList[0].anoMes);
+            const lastYm = String(pList[pList.length - 1].anoMes);
+            const [ly, lm] = lastYm.split("-").map(Number);
+            const lastDay = new Date(ly, lm, 0).getDate();
+            qs.set("startDate", `${firstYm}-01`);
+            qs.set("endDate", `${lastYm}-${String(lastDay).padStart(2, "0")}`);
+          } else {
+            const now = new Date();
+            const sRef = new Date(now.getFullYear(), now.getMonth() - dreQtdMeses, 1);
+            const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+            qs.set("startDate", `${sRef.getFullYear()}-${String(sRef.getMonth() + 1).padStart(2, "0")}-01`);
+            qs.set("endDate", `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`);
+          }
         }
         const res = await fetch(`/api/contabilidade/despesas-lancamentos?${qs.toString()}`, { cache: "no-store" });
         const json = await res.json();

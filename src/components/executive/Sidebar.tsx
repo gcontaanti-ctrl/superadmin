@@ -29,6 +29,7 @@ export const nav = [
   { icon: Scale, label: "Auditor Fiscal", id: "auditor-fiscal", group: "Financeiro & Fiscal" },
 
   { icon: ClipboardList, label: "Orçamento de Compras", id: "pedidos-compradores", group: "Compras & Estoque" },
+  { icon: ShoppingBag, label: "Consultor de Compra", id: "consultor-compra", group: "Compras & Estoque" },
   { icon: ShoppingBag, label: "Sugestões Compras", id: "sugestoes-compras", group: "Compras & Estoque" },
   { icon: ShoppingCart, label: "Setor de Compras", id: "compras", group: "Compras & Estoque" },
   { icon: Package, label: "Estoque", id: "estoque", group: "Compras & Estoque" },

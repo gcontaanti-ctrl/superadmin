@@ -12408,6 +12408,510 @@ async function startServer() {
     }
   });
 
+  // ==========================================
+  // CONSULTOR INTELIGENTE DE COMPRA (ENTRADA x VENDA 3M)
+  // ==========================================
+  app.get('/api/compras/consultor-buscar', async (req, res) => {
+    try {
+      const qRaw = String(req.query.q || '').trim();
+      if (!qRaw || qRaw.length < 2) {
+        return res.json({ items: [] });
+      }
+      const isNum = /^\d+$/.test(qRaw);
+      const termLike = `%${qRaw.toUpperCase()}%`;
+
+      const sql = isNum
+        ? `
+          SELECT DISTINCT
+            P.IDPRODUTO,
+            TRIM(P.DESCRCOMPRODUTO) AS DESCRICAO,
+            COALESCE(NULLIF(TRIM(P.EMBALAGEMSAIDA), ''), 'UN') AS UNIDADE,
+            COALESCE(TRIM(S.DESCRSECAO), 'SEM SECAO') AS SECAO,
+            COALESCE(PG.FLAGINATIVO, 'F') AS FLAGINATIVO
+          FROM DBA.PRODUTO P
+          LEFT JOIN DBA.PRODUTO_GRADE PG ON PG.IDPRODUTO = P.IDPRODUTO
+          LEFT JOIN DBA.SECAO S ON S.IDSECAO = P.IDSECAO
+          WHERE P.IDPRODUTO = ${Number(qRaw)}
+             OR PG.IDSUBPRODUTO = ${Number(qRaw)}
+             OR UPPER(P.DESCRCOMPRODUTO) LIKE ?
+          ORDER BY P.IDPRODUTO
+          FETCH FIRST 25 ROWS ONLY
+          WITH UR
+        `
+        : `
+          SELECT DISTINCT
+            P.IDPRODUTO,
+            TRIM(P.DESCRCOMPRODUTO) AS DESCRICAO,
+            COALESCE(NULLIF(TRIM(P.EMBALAGEMSAIDA), ''), 'UN') AS UNIDADE,
+            COALESCE(TRIM(S.DESCRSECAO), 'SEM SECAO') AS SECAO,
+            COALESCE(PG.FLAGINATIVO, 'F') AS FLAGINATIVO
+          FROM DBA.PRODUTO P
+          LEFT JOIN DBA.PRODUTO_GRADE PG ON PG.IDPRODUTO = P.IDPRODUTO
+          LEFT JOIN DBA.SECAO S ON S.IDSECAO = P.IDSECAO
+          WHERE UPPER(P.DESCRCOMPRODUTO) LIKE ?
+          ORDER BY COALESCE(PG.FLAGINATIVO, 'F') ASC, TRIM(P.DESCRCOMPRODUTO) ASC
+          FETCH FIRST 25 ROWS ONLY
+          WITH UR
+        `;
+
+      const rows = await queryDB(sql, [termLike]);
+      const items = (rows || []).map(r => ({
+        idProduto: Number(r.IDPRODUTO),
+        descricao: fixDb2Text(r.DESCRICAO),
+        unidade: String(r.UNIDADE || 'UN').trim(),
+        secao: fixDb2Text(r.SECAO || 'SEM SECAO'),
+        inativo: String(r.FLAGINATIVO || 'F').trim() === 'T'
+      }));
+      res.json({ items });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/compras/consultor-analise', async (req, res) => {
+    try {
+      const idProduto = parseInt(req.query.idProduto, 10);
+      const idEmpresa = String(req.query.idEmpresa || 'todas').trim();
+      if (!idProduto) {
+        return res.status(400).json({ error: 'idProduto obrigatório.' });
+      }
+
+      const now = new Date();
+      const MESES_PT = ['', 'Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+      const periodos = [];
+      for (let i = 3; i >= 0; i--) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        const ano = d.getFullYear();
+        const mes = d.getMonth() + 1;
+        periodos.push({
+          key: `${ano}-${String(mes).padStart(2, '0')}`,
+          ano,
+          mes,
+          label: `${MESES_PT[mes]}/${ano}${i === 0 ? ' (Parcial)' : ''}`,
+          isCurrent: i === 0
+        });
+      }
+      const startStr = `${periodos[0].key}-01`;
+      const endStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const empFilter = idEmpresa !== 'todas' ? ` AND EA.IDEMPRESA = ${parseInt(idEmpresa, 10)}` : '';
+      const empFilterPP = idEmpresa !== 'todas' ? ` AND PP.IDEMPRESA = ${parseInt(idEmpresa, 10)}` : '';
+
+      const [prodRows, movRows, notasRows, empresasRows] = await Promise.all([
+        queryDB(`
+          SELECT
+            P.IDPRODUTO,
+            TRIM(P.DESCRCOMPRODUTO) AS DESCRICAO,
+            COALESCE(NULLIF(TRIM(P.EMBALAGEMSAIDA), ''), 'UN') AS UNIDADE,
+            COALESCE(TRIM(S.DESCRSECAO), 'SEM SECAO') AS SECAO,
+            MAX(COALESCE(PG.FLAGINATIVO, 'F')) AS FLAGINATIVO,
+            AVG(NULLIF(PP.VALPRECOVAREJO, 0)) AS PRECO_VAREJO,
+            AVG(NULLIF(PP.CUSTOULTIMACOMPRA, 0)) AS CUSTO_ULT_COMPRA
+          FROM DBA.PRODUTO P
+          LEFT JOIN DBA.PRODUTO_GRADE PG ON PG.IDPRODUTO = P.IDPRODUTO
+          LEFT JOIN DBA.SECAO S ON S.IDSECAO = P.IDSECAO
+          LEFT JOIN DBA.POLITICA_PRECO_PRODUTO PP ON PP.IDPRODUTO = P.IDPRODUTO ${empFilterPP}
+          WHERE P.IDPRODUTO = ${idProduto}
+          GROUP BY P.IDPRODUTO, P.DESCRCOMPRODUTO, P.EMBALAGEMSAIDA, S.DESCRSECAO
+          WITH UR
+        `),
+        queryDB(`
+          SELECT
+            EA.IDEMPRESA,
+            YEAR(EA.DTMOVIMENTO) AS ANO,
+            MONTH(EA.DTMOVIMENTO) AS MES,
+            SUM(CASE WHEN OI.TIPOMOVIMENTO = 'C' THEN EA.QTDPRODUTO ELSE 0 END) AS QTD_COMPRA,
+            SUM(CASE WHEN OI.TIPOMOVIMENTO = 'C' THEN EA.VALTOTLIQUIDO ELSE 0 END) AS VAL_COMPRA,
+            COUNT(DISTINCT CASE WHEN OI.TIPOMOVIMENTO = 'C' THEN EA.IDPLANILHA END) AS NOTAS_COMPRA,
+            SUM(CASE WHEN OI.TIPOMOVIMENTO = 'V' THEN EA.QTDPRODUTO ELSE 0 END) AS QTD_VENDA,
+            SUM(CASE WHEN OI.TIPOMOVIMENTO = 'V' THEN EA.VALTOTLIQUIDO ELSE 0 END) AS FAT_VENDA,
+            SUM(CASE WHEN OI.TIPOMOVIMENTO = 'V' THEN EA.VALLUCRO ELSE 0 END) AS LUCRO_VENDA
+          FROM DBA.ESTOQUE_ANALITICO EA
+          INNER JOIN DBA.OPERACAO_INTERNA OI ON OI.IDOPERACAO = EA.IDOPERACAO
+          WHERE EA.IDPRODUTO = ${idProduto}
+            AND EA.DTMOVIMENTO BETWEEN '${startStr}' AND '${endStr}'
+            AND OI.TIPOMOVIMENTO IN ('V', 'C')
+          GROUP BY EA.IDEMPRESA, YEAR(EA.DTMOVIMENTO), MONTH(EA.DTMOVIMENTO)
+          WITH UR
+        `),
+        queryDB(`
+          SELECT
+            EA.IDEMPRESA,
+            COALESCE(TRIM(E.NOMEFANTASIA), 'Loja ' || CHAR(EA.IDEMPRESA)) AS LOJA,
+            EA.DTMOVIMENTO AS DT_ENTRADA,
+            N.NUMNOTA,
+            COALESCE(TRIM(CF.NOME), 'FORNECEDOR') AS FORNECEDOR,
+            SUM(EA.QTDPRODUTO) AS QTD,
+            SUM(EA.VALTOTLIQUIDO) AS VALOR_TOTAL
+          FROM DBA.ESTOQUE_ANALITICO EA
+          INNER JOIN DBA.OPERACAO_INTERNA OI ON OI.IDOPERACAO = EA.IDOPERACAO
+          LEFT JOIN DBA.VW_GEA_EMPRESA E ON E.IDEMPRESA = EA.IDEMPRESA
+          LEFT JOIN DBA.NOTAS N ON N.IDPLANILHA = EA.IDPLANILHA
+          LEFT JOIN DBA.CLIENTE_FORNECEDOR CF ON CF.IDCLIFOR = N.IDCLIFOR
+          WHERE EA.IDPRODUTO = ${idProduto}
+            AND OI.TIPOMOVIMENTO = 'C'
+            AND EA.DTMOVIMENTO >= '${startStr}'
+            ${empFilter}
+          GROUP BY EA.IDEMPRESA, E.NOMEFANTASIA, EA.DTMOVIMENTO, N.NUMNOTA, CF.NOME
+          ORDER BY EA.DTMOVIMENTO DESC
+          FETCH FIRST 12 ROWS ONLY
+          WITH UR
+        `),
+        queryDB(`SELECT IDEMPRESA, TRIM(NOMEFANTASIA) AS NOME FROM DBA.VW_GEA_EMPRESA ORDER BY IDEMPRESA WITH UR`)
+      ]);
+
+      if (!prodRows || prodRows.length === 0) {
+        return res.status(404).json({ error: 'Produto não encontrado.' });
+      }
+      const p0 = prodRows[0];
+      const empMap = new Map((empresasRows || []).map(e => [Number(e.IDEMPRESA), fixDb2Text(e.NOME)]));
+
+      // Consolidar mes a mes (respeitando filtro de loja se houver)
+      const mesMap = new Map(periodos.map(p => [p.key, {
+        ...p,
+        qtdCompra: 0,
+        valCompra: 0,
+        notasCompra: 0,
+        qtdVenda: 0,
+        fatVenda: 0,
+        lucroVenda: 0
+      }]));
+
+      const lojaMap = new Map();
+      for (const [idEmp, nome] of empMap.entries()) {
+        lojaMap.set(idEmp, {
+          idEmpresa: idEmp,
+          loja: nome,
+          qtdCompra: 0,
+          valCompra: 0,
+          qtdVenda: 0,
+          fatVenda: 0,
+          lucroVenda: 0
+        });
+      }
+
+      for (const r of (movRows || [])) {
+        const empId = Number(r.IDEMPRESA);
+        const key = `${r.ANO}-${String(r.MES).padStart(2, '0')}`;
+        const qc = Number(r.QTD_COMPRA || 0);
+        const vc = Number(r.VAL_COMPRA || 0);
+        const nc = Number(r.NOTAS_COMPRA || 0);
+        const qv = Number(r.QTD_VENDA || 0);
+        const fv = Number(r.FAT_VENDA || 0);
+        const lv = Number(r.LUCRO_VENDA || 0);
+
+        if (lojaMap.has(empId)) {
+          const lObj = lojaMap.get(empId);
+          lObj.qtdCompra += qc;
+          lObj.valCompra += vc;
+          lObj.qtdVenda += qv;
+          lObj.fatVenda += fv;
+          lObj.lucroVenda += lv;
+        }
+
+        if (idEmpresa === 'todas' || empId === parseInt(idEmpresa, 10)) {
+          const mObj = mesMap.get(key);
+          if (mObj) {
+            mObj.qtdCompra += qc;
+            mObj.valCompra += vc;
+            mObj.notasCompra += nc;
+            mObj.qtdVenda += qv;
+            mObj.fatVenda += fv;
+            mObj.lucroVenda += lv;
+          }
+        }
+      }
+
+      const meses = [...mesMap.values()].map(m => {
+        const cmv = m.fatVenda - m.lucroVenda;
+        return {
+          key: m.key,
+          label: m.label,
+          isCurrent: m.isCurrent,
+          qtdCompra: Number(m.qtdCompra.toFixed(2)),
+          valCompra: Number(m.valCompra.toFixed(2)),
+          custoMedioUnit: m.qtdCompra > 0 ? Number((m.valCompra / m.qtdCompra).toFixed(2)) : 0,
+          notasCompra: m.notasCompra,
+          qtdVenda: Number(m.qtdVenda.toFixed(2)),
+          fatVenda: Number(m.fatVenda.toFixed(2)),
+          precoMedioVenda: m.qtdVenda > 0 ? Number((m.fatVenda / m.qtdVenda).toFixed(2)) : 0,
+          cmv: Number(cmv.toFixed(2)),
+          lucroBruto: Number(m.lucroVenda.toFixed(2)),
+          margemPct: m.fatVenda > 0 ? Number(((m.lucroVenda / m.fatVenda) * 100).toFixed(2)) : 0,
+          saldoQtd: Number((m.qtdCompra - m.qtdVenda).toFixed(2))
+        };
+      });
+
+      // Totais dos 3 meses fechados + mes atual parcial
+      const totCompraQtd = meses.reduce((s, m) => s + m.qtdCompra, 0);
+      const totCompraVal = meses.reduce((s, m) => s + m.valCompra, 0);
+      const totVendaQtd = meses.reduce((s, m) => s + m.qtdVenda, 0);
+      const totVendaVal = meses.reduce((s, m) => s + m.fatVenda, 0);
+      const totLucro = meses.reduce((s, m) => s + m.lucroBruto, 0);
+      const totCmv = totVendaVal - totLucro;
+      const margemGeralPct = totVendaVal > 0 ? (totLucro / totVendaVal) * 100 : 0;
+
+      // Media dos 3 meses fechados para giro diario realista
+      const fechados = meses.filter(m => !m.isCurrent);
+      const vendaQtd3M = fechados.reduce((s, m) => s + m.qtdVenda, 0);
+      const mediaMensalVenda = fechados.length > 0 ? vendaQtd3M / fechados.length : totVendaQtd;
+      const vendaDiaria = vendaQtd3M > 0 ? vendaQtd3M / 90 : (totVendaQtd / 30);
+
+      const saldoPeriodoQtd = totCompraQtd - totVendaQtd;
+      const ratioCompraVenda = totVendaQtd > 0 ? totCompraQtd / totVendaQtd : (totCompraQtd > 0 ? 99 : 0);
+      const diasExcesso = vendaDiaria > 0 && saldoPeriodoQtd > 0 ? Math.round(saldoPeriodoQtd / vendaDiaria) : 0;
+
+      // Motor de decisao
+      let status = 'COMPRAR';
+      let titulo = 'INTERESSANTE COMPRAR';
+      let motivo = 'As vendas estão acompanhando ou superando as compras nos últimos 3 meses.';
+      let sugestao15d = Math.max(0, Math.round(vendaDiaria * 15));
+      let sugestao30d = Math.max(0, Math.round(vendaDiaria * 30));
+
+      if (totVendaQtd <= 0 && totCompraQtd <= 0) {
+        status = 'SEM_MOVIMENTO';
+        titulo = 'SEM GIRO NOS ÚLTIMOS 3 MESES';
+        motivo = 'Não houve compra nem venda deste item nos últimos 3 meses. Avalie se o produto ainda faz parte do mix.';
+        sugestao15d = 0;
+        sugestao30d = 0;
+      } else if (totVendaQtd <= 0 && totCompraQtd > 0) {
+        status = 'NAO_COMPRAR';
+        titulo = 'NÃO COMPRAR — SEM SAÍDA NO PERÍODO';
+        motivo = `Entraram ${totCompraQtd.toFixed(0)} un e não houve nenhuma venda nos últimos 3 meses.`;
+        sugestao15d = 0;
+        sugestao30d = 0;
+      } else if (ratioCompraVenda >= 1.35 || diasExcesso >= 25) {
+        status = 'NAO_COMPRAR';
+        titulo = 'NÃO COMPRAR — SEGURAR PEDIDO';
+        motivo = `Nos últimos meses entraram ${totCompraQtd.toFixed(0)} un contra ${totVendaQtd.toFixed(0)} un vendidas (${ratioCompraVenda.toFixed(2)}x). Já há uma sobra acumulada de +${saldoPeriodoQtd.toFixed(0)} un (equivale a ~${diasExcesso} dias de venda).`;
+        sugestao15d = 0;
+        sugestao30d = 0;
+      } else if (ratioCompraVenda > 1.05) {
+        status = 'CAUTELA';
+        titulo = 'COMPRAR COM CAUTELA (REDUZIR QTD)';
+        motivo = `Entrou ${((ratioCompraVenda - 1) * 100).toFixed(0)}% acima do que vendeu no período (sobra de +${saldoPeriodoQtd.toFixed(0)} un). Peça apenas reposição curta se faltar na gôndola.`;
+        sugestao15d = Math.max(0, Math.round(vendaDiaria * 15 - Math.max(0, saldoPeriodoQtd)));
+        sugestao30d = Math.max(0, Math.round(vendaDiaria * 30 - Math.max(0, saldoPeriodoQtd)));
+      } else if (margemGeralPct < 8 && totVendaVal > 0) {
+        status = 'CAUTELA';
+        titulo = 'GIRO BOM, MAS MARGEM APERTADA';
+        motivo = `O produto gira bem (${mediaMensalVenda.toFixed(0)} un/mês), porém a margem real média foi de apenas ${margemGeralPct.toFixed(1)}%. Negocie custo antes de comprar volume grande.`;
+      }
+
+      const porLoja = [...lojaMap.values()].map(l => {
+        const r = l.qtdVenda > 0 ? l.qtdCompra / l.qtdVenda : (l.qtdCompra > 0 ? 99 : 0);
+        return {
+          idEmpresa: l.idEmpresa,
+          loja: l.loja,
+          qtdCompra: Number(l.qtdCompra.toFixed(2)),
+          valCompra: Number(l.valCompra.toFixed(2)),
+          qtdVenda: Number(l.qtdVenda.toFixed(2)),
+          fatVenda: Number(l.fatVenda.toFixed(2)),
+          lucroBruto: Number(l.lucroVenda.toFixed(2)),
+          margemPct: l.fatVenda > 0 ? Number(((l.lucroVenda / l.fatVenda) * 100).toFixed(2)) : 0,
+          saldoQtd: Number((l.qtdCompra - l.qtdVenda).toFixed(2)),
+          ratioCompraVenda: Number(r.toFixed(2))
+        };
+      });
+
+      const ultimasNotas = (notasRows || []).map(n => {
+        const q = Number(n.QTD || 0);
+        const v = Number(n.VALOR_TOTAL || 0);
+        return {
+          idEmpresa: Number(n.IDEMPRESA),
+          loja: fixDb2Text(n.LOJA),
+          dataEntrada: n.DT_ENTRADA ? String(n.DT_ENTRADA).slice(0, 10) : '',
+          numNota: n.NUMNOTA ? String(n.NUMNOTA) : '-',
+          fornecedor: fixDb2Text(n.FORNECEDOR || 'FORNECEDOR'),
+          qtd: Number(q.toFixed(2)),
+          valorTotal: Number(v.toFixed(2)),
+          custoUnit: q > 0 ? Number((v / q).toFixed(2)) : 0
+        };
+      });
+
+      res.json({
+        produto: {
+          idProduto: Number(p0.IDPRODUTO),
+          descricao: fixDb2Text(p0.DESCRICAO),
+          unidade: String(p0.UNIDADE || 'UN').trim(),
+          secao: fixDb2Text(p0.SECAO || 'SEM SECAO'),
+          inativo: String(p0.FLAGINATIVO || 'F').trim() === 'T',
+          precoVarejoAtual: Number(Number(p0.PRECO_VAREJO || 0).toFixed(2)),
+          custoUltimaCompra: Number(Number(p0.CUSTO_ULT_COMPRA || 0).toFixed(2))
+        },
+        decisao: {
+          status,
+          titulo,
+          motivo,
+          ratioCompraVenda: Number(ratioCompraVenda.toFixed(2)),
+          saldoPeriodoQtd: Number(saldoPeriodoQtd.toFixed(2)),
+          diasExcesso,
+          mediaMensalVenda: Number(mediaMensalVenda.toFixed(1)),
+          vendaDiaria: Number(vendaDiaria.toFixed(2)),
+          sugestao15d,
+          sugestao30d
+        },
+        resumo: {
+          totCompraQtd: Number(totCompraQtd.toFixed(2)),
+          totCompraVal: Number(totCompraVal.toFixed(2)),
+          totVendaQtd: Number(totVendaQtd.toFixed(2)),
+          totVendaVal: Number(totVendaVal.toFixed(2)),
+          totCmv: Number(totCmv.toFixed(2)),
+          totLucro: Number(totLucro.toFixed(2)),
+          margemGeralPct: Number(margemGeralPct.toFixed(2))
+        },
+        meses,
+        porLoja,
+        ultimasNotas
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/compras/consultor-lista-secao', async (req, res) => {
+    try {
+      const idEmpresa = String(req.query.idEmpresa || 'todas').trim();
+      const idSecao = String(req.query.idSecao || 'todas').trim();
+      const dias = Math.min(60, Math.max(3, parseInt(req.query.dias, 10) || 15));
+
+      const now = new Date();
+      const startRef = new Date(now.getFullYear(), now.getMonth() - 3, 1);
+      const startStr = `${startRef.getFullYear()}-${String(startRef.getMonth() + 1).padStart(2, '0')}-01`;
+      const endStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const startCurMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+
+      const empFilter = idEmpresa !== 'todas' ? ` AND EA.IDEMPRESA = ${parseInt(idEmpresa, 10)}` : '';
+      const empFilterPP = idEmpresa !== 'todas' ? ` AND PP.IDEMPRESA = ${parseInt(idEmpresa, 10)}` : '';
+      const secFilter = idSecao !== 'todas' ? ` AND P.IDSECAO = ${parseInt(idSecao, 10)}` : '';
+      const limitRows = idSecao !== 'todas' ? 800 : 350;
+
+      const [secoesRows, prodRows] = await Promise.all([
+        queryDB(`SELECT IDSECAO, TRIM(DESCRSECAO) AS DESCRSECAO FROM DBA.SECAO ORDER BY DESCRSECAO WITH UR`),
+        queryDB(`
+          WITH MOV AS (
+            SELECT
+              EA.IDPRODUTO,
+              SUM(CASE WHEN OI.TIPOMOVIMENTO = 'C' THEN EA.QTDPRODUTO ELSE 0 END) AS QTD_COMPRA,
+              SUM(CASE WHEN OI.TIPOMOVIMENTO = 'C' THEN EA.VALTOTLIQUIDO ELSE 0 END) AS VAL_COMPRA,
+              SUM(CASE WHEN OI.TIPOMOVIMENTO = 'V' THEN EA.QTDPRODUTO ELSE 0 END) AS QTD_VENDA,
+              SUM(CASE WHEN OI.TIPOMOVIMENTO = 'V' THEN EA.VALTOTLIQUIDO ELSE 0 END) AS FAT_VENDA,
+              SUM(CASE WHEN OI.TIPOMOVIMENTO = 'V' THEN EA.VALLUCRO ELSE 0 END) AS LUCRO_VENDA,
+              SUM(CASE WHEN OI.TIPOMOVIMENTO = 'V' AND EA.DTMOVIMENTO < '${startCurMonthStr}' THEN EA.QTDPRODUTO ELSE 0 END) AS QTD_VENDA_3M_FECH
+            FROM DBA.ESTOQUE_ANALITICO EA
+            INNER JOIN DBA.OPERACAO_INTERNA OI ON OI.IDOPERACAO = EA.IDOPERACAO
+            WHERE EA.DTMOVIMENTO BETWEEN '${startStr}' AND '${endStr}'
+              AND OI.TIPOMOVIMENTO IN ('V', 'C')
+              ${empFilter}
+            GROUP BY EA.IDPRODUTO
+            HAVING SUM(CASE WHEN OI.TIPOMOVIMENTO = 'V' THEN EA.VALTOTLIQUIDO ELSE 0 END) > 0
+                OR SUM(CASE WHEN OI.TIPOMOVIMENTO = 'C' THEN EA.VALTOTLIQUIDO ELSE 0 END) > 0
+          ),
+          PRECOS AS (
+            SELECT
+              PP.IDPRODUTO,
+              AVG(NULLIF(PP.VALPRECOVAREJO, 0)) AS PRECO_VAREJO,
+              AVG(NULLIF(PP.CUSTOULTIMACOMPRA, 0)) AS CUSTO_ULT
+            FROM DBA.POLITICA_PRECO_PRODUTO PP
+            WHERE 1=1 ${empFilterPP}
+            GROUP BY PP.IDPRODUTO
+          )
+          SELECT
+            M.IDPRODUTO,
+            TRIM(P.DESCRCOMPRODUTO) AS DESCRICAO,
+            COALESCE(NULLIF(TRIM(P.EMBALAGEMSAIDA), ''), 'UN') AS UNIDADE,
+            P.IDSECAO,
+            COALESCE(TRIM(S.DESCRSECAO), 'SEM SECAO') AS SECAO,
+            M.QTD_COMPRA,
+            M.VAL_COMPRA,
+            M.QTD_VENDA,
+            M.FAT_VENDA,
+            M.LUCRO_VENDA,
+            M.QTD_VENDA_3M_FECH,
+            COALESCE(PR.PRECO_VAREJO, 0) AS PRECO_VAREJO,
+            COALESCE(PR.CUSTO_ULT, 0) AS CUSTO_ULT
+          FROM MOV M
+          INNER JOIN DBA.PRODUTO P ON P.IDPRODUTO = M.IDPRODUTO
+          LEFT JOIN DBA.SECAO S ON S.IDSECAO = P.IDSECAO
+          LEFT JOIN PRECOS PR ON PR.IDPRODUTO = M.IDPRODUTO
+          WHERE 1=1 ${secFilter}
+          ORDER BY M.FAT_VENDA DESC, M.VAL_COMPRA DESC
+          FETCH FIRST ${limitRows} ROWS ONLY
+          WITH UR
+        `)
+      ]);
+
+      const secoes = (secoesRows || []).map(s => ({
+        idSecao: Number(s.IDSECAO),
+        nome: fixDb2Text(s.DESCRSECAO)
+      }));
+
+      const items = (prodRows || []).map(r => {
+        const qtdCompra = Number(r.QTD_COMPRA || 0);
+        const valCompra = Number(r.VAL_COMPRA || 0);
+        const qtdVenda = Number(r.QTD_VENDA || 0);
+        const fatVenda = Number(r.FAT_VENDA || 0);
+        const lucroVenda = Number(r.LUCRO_VENDA || 0);
+        const qtdVenda3M = Number(r.QTD_VENDA_3M_FECH || 0);
+        const precoVarejo = Number(r.PRECO_VAREJO || 0);
+        let custoUlt = Number(r.CUSTO_ULT || 0);
+        if (custoUlt <= 0 && qtdCompra > 0) custoUlt = valCompra / qtdCompra;
+
+        const margemPct = fatVenda > 0 ? (lucroVenda / fatVenda) * 100 : 0;
+        const vendaDiaria = qtdVenda3M > 0 ? qtdVenda3M / 90 : (qtdVenda / 30);
+        const mediaMensal = qtdVenda3M > 0 ? qtdVenda3M / 3 : qtdVenda;
+        const saldoQtd = qtdCompra - qtdVenda;
+        const ratio = qtdVenda > 0 ? qtdCompra / qtdVenda : (qtdCompra > 0 ? 99 : 0);
+        const diasExcesso = vendaDiaria > 0 && saldoQtd > 0 ? Math.round(saldoQtd / vendaDiaria) : 0;
+
+        let status = 'COMPRAR';
+        let qtdSugerida = Math.max(0, Math.round(vendaDiaria * dias));
+
+        if (qtdVenda <= 0 && qtdCompra <= 0) {
+          status = 'SEM_MOVIMENTO';
+          qtdSugerida = 0;
+        } else if (qtdVenda <= 0 && qtdCompra > 0) {
+          status = 'NAO_COMPRAR';
+          qtdSugerida = 0;
+        } else if (ratio >= 1.35 || diasExcesso >= 25) {
+          status = 'NAO_COMPRAR';
+          qtdSugerida = 0;
+        } else if (ratio > 1.05) {
+          status = 'CAUTELA';
+          qtdSugerida = Math.max(0, Math.round(vendaDiaria * dias - Math.max(0, saldoQtd)));
+        } else if (margemPct < 8 && fatVenda > 0) {
+          status = 'CAUTELA';
+        }
+
+        const custoEstimado = qtdSugerida * custoUlt;
+
+        return {
+          idProduto: Number(r.IDPRODUTO),
+          descricao: fixDb2Text(r.DESCRICAO),
+          unidade: String(r.UNIDADE || 'UN').trim(),
+          idSecao: Number(r.IDSECAO || 0),
+          secao: fixDb2Text(r.SECAO || 'SEM SECAO'),
+          qtdCompra: Number(qtdCompra.toFixed(1)),
+          valCompra: Number(valCompra.toFixed(2)),
+          qtdVenda: Number(qtdVenda.toFixed(1)),
+          fatVenda: Number(fatVenda.toFixed(2)),
+          margemPct: Number(margemPct.toFixed(1)),
+          mediaMensal: Number(mediaMensal.toFixed(1)),
+          ratio: Number(ratio.toFixed(2)),
+          diasExcesso,
+          status,
+          qtdSugerida,
+          custoUnit: Number(custoUlt.toFixed(2)),
+          precoVarejo: Number(precoVarejo.toFixed(2)),
+          custoEstimado: Number(custoEstimado.toFixed(2))
+        };
+      });
+
+      res.json({ secoes, items, dias });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
 }
 
 startServer().catch((err) => {

@@ -28,6 +28,7 @@ const AiReportModule = lazy(() => import("@/components/executive/AiReportModule"
 const SmartCatalogAuditor = lazy(() => import("@/components/executive/SmartCatalogAuditor").then(m => ({ default: m.SmartCatalogAuditor })));
 const MetasGerenciaisModule = lazy(() => import("@/components/executive/MetasGerenciaisModule").then(m => ({ default: m.MetasGerenciaisModule })));
 const SugestoesComprasModule = lazy(() => import("@/components/executive/SugestoesComprasModule").then(m => ({ default: m.SugestoesComprasModule })));
+const ConsultorCompraModule = lazy(() => import("@/components/executive/ConsultorCompraModule").then(m => ({ default: m.ConsultorCompraModule })));
 const PainelGerenteMobileModule = lazy(() => import("@/components/executive/PainelGerenteMobileModule").then(m => ({ default: m.PainelGerenteMobileModule })));
 const PedidosCompradoresModule = lazy(() => import("@/components/executive/PedidosCompradoresModule").then(m => ({ default: m.PedidosCompradoresModule })));
 const UserManagementModule = lazy(() => import("@/components/executive/UserManagementModule").then(m => ({ default: m.UserManagementModule })));
@@ -581,6 +582,11 @@ function Dashboard() {
           <MetasGerenciaisModule selectedStore={selectedStore} />
         )}
 
+        {/* Consultor Inteligente de Compra */}
+        {activeTab === "consultor-compra" && (
+          <ConsultorCompraModule selectedStore={selectedStore} />
+        )}
+
         {/* Sugestões de Compras / Estoque Tab */}
         {activeTab === "sugestoes-compras" && (
           <SugestoesComprasModule selectedStore={selectedStore} />
@@ -772,7 +778,7 @@ function Dashboard() {
         )}
 
         {/* Other Tabs */}
-        {activeTab !== "visao-geral" && activeTab !== "atacarejo" && activeTab !== "vendas-bandeira" && activeTab !== "comparativo-diario" && activeTab !== "contas-pagar" && activeTab !== "calendario-pagamentos" && activeTab !== "avarias" && activeTab !== "dre-despesas" && activeTab !== "gestao-usuarios" && activeTab !== "pedidos-compradores" && activeTab !== "central-relatorios" && activeTab !== "compra-venda-fornecedor" && activeTab !== "sugestoes-compras" && activeTab !== "painel-gerente" && activeTab !== "metas-vendas" && activeTab !== "estoque" && activeTab !== "rastreamento" && activeTab !== "financeiro" && activeTab !== "comercial" && activeTab !== "campanhas" && activeTab !== "compras" && activeTab !== "configuracoes" && activeTab !== "gerencial" && activeTab !== "promocoes" && activeTab !== "validade-critica" && activeTab !== "comparar-xml" && activeTab !== "cybertech-admin" && activeTab !== "contabilidade" && activeTab !== "auditor-fiscal" && activeTab !== "rupturas" && activeTab !== "entradas" && activeTab !== "ai-report" && activeTab !== "smartcatalog" && (
+        {activeTab !== "visao-geral" && activeTab !== "atacarejo" && activeTab !== "vendas-bandeira" && activeTab !== "comparativo-diario" && activeTab !== "contas-pagar" && activeTab !== "calendario-pagamentos" && activeTab !== "avarias" && activeTab !== "dre-despesas" && activeTab !== "gestao-usuarios" && activeTab !== "pedidos-compradores" && activeTab !== "consultor-compra" && activeTab !== "central-relatorios" && activeTab !== "compra-venda-fornecedor" && activeTab !== "sugestoes-compras" && activeTab !== "painel-gerente" && activeTab !== "metas-vendas" && activeTab !== "estoque" && activeTab !== "rastreamento" && activeTab !== "financeiro" && activeTab !== "comercial" && activeTab !== "campanhas" && activeTab !== "compras" && activeTab !== "configuracoes" && activeTab !== "gerencial" && activeTab !== "promocoes" && activeTab !== "validade-critica" && activeTab !== "comparar-xml" && activeTab !== "cybertech-admin" && activeTab !== "contabilidade" && activeTab !== "auditor-fiscal" && activeTab !== "rupturas" && activeTab !== "entradas" && activeTab !== "ai-report" && activeTab !== "smartcatalog" && (
           <div className="glass-strong rounded-2xl p-10 text-center flex flex-col justify-center items-center gap-3 min-h-[300px]">
             <Shield className="w-12 h-12 text-slate-400 animate-pulse" />
             <h3 className="font-serif text-lg font-bold text-slate-200">Aba em Desenvolvimento</h3>

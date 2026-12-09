@@ -21,22 +21,57 @@ export function ConsultorCompraModule({ selectedStore }: ConsultorCompraModulePr
   const [analise, setAnalise] = useState<any>(null);
   const [loadingAnalise, setLoadingAnalise] = useState(false);
 
-  // Aba 2: Lista por Seção
+  // Aba 2: Lista por Seção + Filtros globais do módulo (Data, Loja, Fornecedor, Seção)
   const [subTab, setSubTab] = useState<"produto" | "secao">("produto");
+  const [startDate, setStartDate] = useState<string>(() => {
+    const d = new Date();
+    const ref = new Date(d.getFullYear(), d.getMonth() - 3, 1);
+    return `${ref.getFullYear()}-${String(ref.getMonth() + 1).padStart(2, "0")}-01`;
+  });
+  const [endDate, setEndDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [secoes, setSecoes] = useState<{ idSecao: number; nome: string }[]>([]);
   const [secaoFiltro, setSecaoFiltro] = useState<string>("todas");
+  const [fornecedores, setFornecedores] = useState<{ idFornecedor: number; nome: string }[]>([]);
+  const [fornecedorFiltro, setFornecedorFiltro] = useState<string>("todas");
   const [diasCobertura, setDiasCobertura] = useState<number>(15);
   const [statusFiltro, setStatusFiltro] = useState<string>("todos");
   const [buscaLista, setBuscaLista] = useState<string>("");
   const [listaItens, setListaItens] = useState<any[]>([]);
   const [loadingLista, setLoadingLista] = useState(false);
 
-  const carregarListaSecao = async (emp = storeFilter, sec = secaoFiltro, dias = diasCobertura) => {
+  const aplicarAtalhoData = (tipo: "30d" | "60d" | "90d" | "3m") => {
+    const hoje = new Date();
+    const fim = hoje.toISOString().slice(0, 10);
+    let ini = fim;
+    if (tipo === "3m") {
+      const ref = new Date(hoje.getFullYear(), hoje.getMonth() - 3, 1);
+      ini = `${ref.getFullYear()}-${String(ref.getMonth() + 1).padStart(2, "0")}-01`;
+    } else {
+      const dias = tipo === "30d" ? 29 : tipo === "60d" ? 59 : 89;
+      const d = new Date(hoje);
+      d.setDate(d.getDate() - dias);
+      ini = d.toISOString().slice(0, 10);
+    }
+    setStartDate(ini);
+    setEndDate(fim);
+  };
+
+  const carregarListaSecao = async (
+    emp = storeFilter,
+    sec = secaoFiltro,
+    forn = fornecedorFiltro,
+    sDate = startDate,
+    eDate = endDate,
+    dias = diasCobertura
+  ) => {
     setLoadingLista(true);
     try {
       const qs = new URLSearchParams({
         idEmpresa: emp,
         idSecao: sec,
+        idFornecedor: forn,
+        startDate: sDate,
+        endDate: eDate,
         dias: String(dias),
         _t: String(Date.now()),
       });
@@ -44,6 +79,7 @@ export function ConsultorCompraModule({ selectedStore }: ConsultorCompraModulePr
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       if (json.secoes) setSecoes(json.secoes);
+      if (json.fornecedores) setFornecedores(json.fornecedores);
       setListaItens(json.items || []);
     } catch (err: any) {
       console.error(err);
@@ -55,9 +91,9 @@ export function ConsultorCompraModule({ selectedStore }: ConsultorCompraModulePr
 
   useEffect(() => {
     if (subTab === "secao") {
-      carregarListaSecao(storeFilter, secaoFiltro, diasCobertura);
+      carregarListaSecao(storeFilter, secaoFiltro, fornecedorFiltro, startDate, endDate, diasCobertura);
     }
-  }, [subTab, storeFilter, secaoFiltro, diasCobertura]);
+  }, [subTab, storeFilter, secaoFiltro, fornecedorFiltro, startDate, endDate, diasCobertura]);
 
   const listaFiltrada = useMemo(() => {
     const t = buscaLista.trim().toUpperCase();
@@ -107,15 +143,19 @@ export function ConsultorCompraModule({ selectedStore }: ConsultorCompraModulePr
     return () => clearTimeout(timer);
   }, [query]);
 
-  const carregarAnalise = async (idProduto: number, emp = storeFilter) => {
+  const carregarAnalise = async (idProduto: number, emp = storeFilter, sDate = startDate, eDate = endDate) => {
     setSelectedProdId(idProduto);
     setSearchResults([]);
     setLoadingAnalise(true);
     try {
-      const res = await fetch(
-        `/api/compras/consultor-analise?idProduto=${idProduto}&idEmpresa=${encodeURIComponent(emp)}&_t=${Date.now()}`,
-        { cache: "no-store" }
-      );
+      const qs = new URLSearchParams({
+        idProduto: String(idProduto),
+        idEmpresa: emp,
+        startDate: sDate,
+        endDate: eDate,
+        _t: String(Date.now()),
+      });
+      const res = await fetch(`/api/compras/consultor-analise?${qs.toString()}`, { cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       setAnalise(json);
@@ -128,10 +168,10 @@ export function ConsultorCompraModule({ selectedStore }: ConsultorCompraModulePr
   };
 
   useEffect(() => {
-    if (selectedProdId) {
-      carregarAnalise(selectedProdId, storeFilter);
+    if (selectedProdId && subTab === "produto") {
+      carregarAnalise(selectedProdId, storeFilter, startDate, endDate);
     }
-  }, [storeFilter]);
+  }, [storeFilter, startDate, endDate]);
 
   const fmtMoney = (v: number) =>
     (Number(v) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -221,12 +261,64 @@ export function ConsultorCompraModule({ selectedStore }: ConsultorCompraModulePr
                 <Layers className="w-3.5 h-3.5" /> Lista por Seção (Sugestão)
               </button>
             </div>
+          </div>
+        </div>
 
+        {/* Barra de Filtros Unificada: Data, Loja, Fornecedor e Seção */}
+        <div className={cn("mt-4 pt-3 border-t flex flex-wrap items-end gap-2.5", isDark ? "border-white/10" : "border-slate-200")}>
+          <div className="flex flex-col gap-1">
+            <label className={cn("text-[10px] font-semibold uppercase", textMuted)}>Data Inicial</label>
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              className={cn(
+                "h-9 px-2.5 rounded-xl border text-xs outline-none",
+                isDark ? "bg-[#090f1d] border-white/15 text-slate-200" : "bg-white border-slate-300 text-slate-800"
+              )}
+            />
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label className={cn("text-[10px] font-semibold uppercase", textMuted)}>Data Final</label>
+            <input
+              type="date"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              className={cn(
+                "h-9 px-2.5 rounded-xl border text-xs outline-none",
+                isDark ? "bg-[#090f1d] border-white/15 text-slate-200" : "bg-white border-slate-300 text-slate-800"
+              )}
+            />
+          </div>
+
+          <div className="flex items-center gap-1 pb-0.5">
+            {[
+              { id: "30d", label: "30d" },
+              { id: "60d", label: "60d" },
+              { id: "90d", label: "90d" },
+              { id: "3m", label: "3M + Atual" },
+            ].map((at) => (
+              <button
+                key={at.id}
+                onClick={() => aplicarAtalhoData(at.id as any)}
+                className={cn(
+                  "h-8 px-2.5 rounded-lg border text-[11px] font-medium transition cursor-pointer",
+                  isDark ? "bg-white/5 border-white/10 hover:border-cyan-500/50 text-slate-300" : "bg-slate-100 border-slate-200 text-slate-700"
+                )}
+              >
+                {at.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-col gap-1 min-w-[165px]">
+            <label className={cn("text-[10px] font-semibold uppercase", textMuted)}>Loja</label>
             <select
               value={storeFilter}
               onChange={(e) => setStoreFilter(e.target.value)}
               className={cn(
-                "h-10 px-3 rounded-xl border text-xs font-medium outline-none",
+                "h-9 px-2.5 rounded-xl border text-xs font-medium outline-none",
                 isDark ? "bg-[#090f1d] border-white/15 text-slate-200" : "bg-white border-slate-300 text-slate-800"
               )}
             >
@@ -236,6 +328,48 @@ export function ConsultorCompraModule({ selectedStore }: ConsultorCompraModulePr
               <option value="3">Loja 3 - Primavera</option>
             </select>
           </div>
+
+          {subTab === "secao" && (
+            <>
+              <div className="flex flex-col gap-1 min-w-[180px] max-w-[240px]">
+                <label className={cn("text-[10px] font-semibold uppercase", textMuted)}>Fornecedor</label>
+                <select
+                  value={fornecedorFiltro}
+                  onChange={(e) => setFornecedorFiltro(e.target.value)}
+                  className={cn(
+                    "h-9 px-2.5 rounded-xl border text-xs font-medium outline-none",
+                    isDark ? "bg-[#090f1d] border-white/15 text-slate-200" : "bg-white border-slate-300 text-slate-800"
+                  )}
+                >
+                  <option value="todas">Todos os Fornecedores</option>
+                  {fornecedores.map((f) => (
+                    <option key={f.idFornecedor} value={String(f.idFornecedor)}>
+                      {f.nome}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-col gap-1 min-w-[170px]">
+                <label className={cn("text-[10px] font-semibold uppercase", textMuted)}>Seção</label>
+                <select
+                  value={secaoFiltro}
+                  onChange={(e) => setSecaoFiltro(e.target.value)}
+                  className={cn(
+                    "h-9 px-2.5 rounded-xl border text-xs font-medium outline-none",
+                    isDark ? "bg-[#090f1d] border-white/15 text-slate-200" : "bg-white border-slate-300 text-slate-800"
+                  )}
+                >
+                  <option value="todas">Todas as Seções (Top 350)</option>
+                  {secoes.map((s) => (
+                    <option key={s.idSecao} value={String(s.idSecao)}>
+                      {s.nome}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Barra de pesquisa (apenas na aba Consultar Produto) */}
@@ -349,26 +483,8 @@ export function ConsultorCompraModule({ selectedStore }: ConsultorCompraModulePr
 
       {subTab === "secao" && (
         <div className="space-y-4">
-          {/* Filtros da Lista por Seção */}
+          {/* Controles da Lista por Seção */}
           <div className={cn("rounded-2xl border p-4 flex flex-wrap items-center gap-3", cardBg)}>
-            <div className="flex flex-col gap-1 min-w-[200px]">
-              <label className={cn("text-[11px] font-semibold", textMuted)}>Seção</label>
-              <select
-                value={secaoFiltro}
-                onChange={(e) => setSecaoFiltro(e.target.value)}
-                className={cn(
-                  "h-9 px-3 rounded-xl border text-xs font-medium outline-none",
-                  isDark ? "bg-[#090f1d] border-white/15 text-slate-200" : "bg-white border-slate-300 text-slate-800"
-                )}
-              >
-                <option value="todas">Todas as Seções (Top 350)</option>
-                {secoes.map((s) => (
-                  <option key={s.idSecao} value={String(s.idSecao)}>
-                    {s.nome}
-                  </option>
-                ))}
-              </select>
-            </div>
 
             <div className="flex flex-col gap-1">
               <label className={cn("text-[11px] font-semibold", textMuted)}>Cobertura Sugerida</label>

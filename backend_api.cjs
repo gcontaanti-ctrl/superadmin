@@ -12472,27 +12472,55 @@ async function startServer() {
     try {
       const idProduto = parseInt(req.query.idProduto, 10);
       const idEmpresa = String(req.query.idEmpresa || 'todas').trim();
+      const qStart = String(req.query.startDate || '').trim();
+      const qEnd = String(req.query.endDate || '').trim();
       if (!idProduto) {
         return res.status(400).json({ error: 'idProduto obrigatório.' });
       }
 
       const now = new Date();
       const MESES_PT = ['', 'Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+      const hasCustom = /^\d{4}-\d{2}-\d{2}$/.test(qStart) && /^\d{4}-\d{2}-\d{2}$/.test(qEnd);
       const periodos = [];
-      for (let i = 3; i >= 0; i--) {
-        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-        const ano = d.getFullYear();
-        const mes = d.getMonth() + 1;
-        periodos.push({
-          key: `${ano}-${String(mes).padStart(2, '0')}`,
-          ano,
-          mes,
-          label: `${MESES_PT[mes]}/${ano}${i === 0 ? ' (Parcial)' : ''}`,
-          isCurrent: i === 0
-        });
+      let startStr = '';
+      let endStr = '';
+
+      if (hasCustom) {
+        startStr = qStart;
+        endStr = qEnd;
+        const [y1, m1] = startStr.split('-').map(Number);
+        const [y2, m2] = endStr.split('-').map(Number);
+        let cy = y1, cm = m1, guard = 0;
+        while ((cy < y2 || (cy === y2 && cm <= m2)) && guard < 24) {
+          guard++;
+          const isCur = cy === now.getFullYear() && cm === (now.getMonth() + 1);
+          periodos.push({
+            key: `${cy}-${String(cm).padStart(2, '0')}`,
+            ano: cy,
+            mes: cm,
+            label: `${MESES_PT[cm]}/${cy}${isCur ? ' (Parcial)' : ''}`,
+            isCurrent: isCur
+          });
+          cm++;
+          if (cm > 12) { cm = 1; cy++; }
+        }
+      } else {
+        for (let i = 3; i >= 0; i--) {
+          const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+          const ano = d.getFullYear();
+          const mes = d.getMonth() + 1;
+          periodos.push({
+            key: `${ano}-${String(mes).padStart(2, '0')}`,
+            ano,
+            mes,
+            label: `${MESES_PT[mes]}/${ano}${i === 0 ? ' (Parcial)' : ''}`,
+            isCurrent: i === 0
+          });
+        }
+        startStr = `${periodos[0].key}-01`;
+        endStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       }
-      const startStr = `${periodos[0].key}-01`;
-      const endStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const diasPeriodo = Math.max(1, Math.round((new Date(`${endStr}T00:00:00`) - new Date(`${startStr}T00:00:00`)) / 86400000) + 1);
       const empFilter = idEmpresa !== 'todas' ? ` AND EA.IDEMPRESA = ${parseInt(idEmpresa, 10)}` : '';
       const empFilterPP = idEmpresa !== 'todas' ? ` AND PP.IDEMPRESA = ${parseInt(idEmpresa, 10)}` : '';
 
@@ -12650,11 +12678,11 @@ async function startServer() {
       const totCmv = totVendaVal - totLucro;
       const margemGeralPct = totVendaVal > 0 ? (totLucro / totVendaVal) * 100 : 0;
 
-      // Media dos 3 meses fechados para giro diario realista
+      // Media do periodo selecionado para giro diario realista
       const fechados = meses.filter(m => !m.isCurrent);
       const vendaQtd3M = fechados.reduce((s, m) => s + m.qtdVenda, 0);
-      const mediaMensalVenda = fechados.length > 0 ? vendaQtd3M / fechados.length : totVendaQtd;
-      const vendaDiaria = vendaQtd3M > 0 ? vendaQtd3M / 90 : (totVendaQtd / 30);
+      const mediaMensalVenda = (totVendaQtd / diasPeriodo) * 30;
+      const vendaDiaria = totVendaQtd / diasPeriodo;
 
       const saldoPeriodoQtd = totCompraQtd - totVendaQtd;
       const ratioCompraVenda = totVendaQtd > 0 ? totCompraQtd / totVendaQtd : (totCompraQtd > 0 ? 99 : 0);
@@ -12772,21 +12800,57 @@ async function startServer() {
     try {
       const idEmpresa = String(req.query.idEmpresa || 'todas').trim();
       const idSecao = String(req.query.idSecao || 'todas').trim();
+      const idFornecedor = String(req.query.idFornecedor || 'todas').trim();
+      const qStart = String(req.query.startDate || '').trim();
+      const qEnd = String(req.query.endDate || '').trim();
       const dias = Math.min(60, Math.max(3, parseInt(req.query.dias, 10) || 15));
 
       const now = new Date();
       const startRef = new Date(now.getFullYear(), now.getMonth() - 3, 1);
-      const startStr = `${startRef.getFullYear()}-${String(startRef.getMonth() + 1).padStart(2, '0')}-01`;
-      const endStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-      const startCurMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+      const defStart = `${startRef.getFullYear()}-${String(startRef.getMonth() + 1).padStart(2, '0')}-01`;
+      const defEnd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const startStr = /^\d{4}-\d{2}-\d{2}$/.test(qStart) ? qStart : defStart;
+      const endStr = /^\d{4}-\d{2}-\d{2}$/.test(qEnd) ? qEnd : defEnd;
+      const diasPeriodo = Math.max(1, Math.round((new Date(`${endStr}T00:00:00`) - new Date(`${startStr}T00:00:00`)) / 86400000) + 1);
 
       const empFilter = idEmpresa !== 'todas' ? ` AND EA.IDEMPRESA = ${parseInt(idEmpresa, 10)}` : '';
       const empFilterPP = idEmpresa !== 'todas' ? ` AND PP.IDEMPRESA = ${parseInt(idEmpresa, 10)}` : '';
       const secFilter = idSecao !== 'todas' ? ` AND P.IDSECAO = ${parseInt(idSecao, 10)}` : '';
-      const limitRows = idSecao !== 'todas' ? 800 : 350;
+      const fornFilter = idFornecedor !== 'todas'
+        ? ` AND EXISTS (
+              SELECT 1
+              FROM DBA.ESTOQUE_ANALITICO EA2
+              INNER JOIN DBA.OPERACAO_INTERNA OI2 ON OI2.IDOPERACAO = EA2.IDOPERACAO
+              INNER JOIN DBA.NOTAS N2 ON N2.IDPLANILHA = EA2.IDPLANILHA
+              WHERE EA2.IDPRODUTO = M.IDPRODUTO
+                AND OI2.TIPOMOVIMENTO = 'C'
+                AND EA2.DTMOVIMENTO BETWEEN '${startStr}' AND '${endStr}'
+                AND N2.IDCLIFOR = ${parseInt(idFornecedor, 10)}
+                ${idEmpresa !== 'todas' ? ` AND EA2.IDEMPRESA = ${parseInt(idEmpresa, 10)}` : ''}
+            )`
+        : '';
+      const limitRows = (idSecao !== 'todas' || idFornecedor !== 'todas') ? 800 : 350;
 
-      const [secoesRows, prodRows] = await Promise.all([
+      const [secoesRows, fornecedoresRows, prodRows] = await Promise.all([
         queryDB(`SELECT IDSECAO, TRIM(DESCRSECAO) AS DESCRSECAO FROM DBA.SECAO ORDER BY DESCRSECAO WITH UR`),
+        queryDB(`
+          SELECT
+            N.IDCLIFOR,
+            COALESCE(TRIM(CF.NOME), 'Fornecedor ' || CHAR(N.IDCLIFOR)) AS NOME,
+            SUM(EA.VALTOTLIQUIDO) AS TOTAL_COMPRA
+          FROM DBA.ESTOQUE_ANALITICO EA
+          INNER JOIN DBA.OPERACAO_INTERNA OI ON OI.IDOPERACAO = EA.IDOPERACAO
+          INNER JOIN DBA.NOTAS N ON N.IDPLANILHA = EA.IDPLANILHA
+          LEFT JOIN DBA.CLIENTE_FORNECEDOR CF ON CF.IDCLIFOR = N.IDCLIFOR
+          WHERE OI.TIPOMOVIMENTO = 'C'
+            AND EA.DTMOVIMENTO BETWEEN '${startStr}' AND '${endStr}'
+            ${empFilter}
+            AND N.IDCLIFOR IS NOT NULL
+          GROUP BY N.IDCLIFOR, CF.NOME
+          ORDER BY TOTAL_COMPRA DESC
+          FETCH FIRST 200 ROWS ONLY
+          WITH UR
+        `),
         queryDB(`
           WITH MOV AS (
             SELECT
@@ -12795,8 +12859,7 @@ async function startServer() {
               SUM(CASE WHEN OI.TIPOMOVIMENTO = 'C' THEN EA.VALTOTLIQUIDO ELSE 0 END) AS VAL_COMPRA,
               SUM(CASE WHEN OI.TIPOMOVIMENTO = 'V' THEN EA.QTDPRODUTO ELSE 0 END) AS QTD_VENDA,
               SUM(CASE WHEN OI.TIPOMOVIMENTO = 'V' THEN EA.VALTOTLIQUIDO ELSE 0 END) AS FAT_VENDA,
-              SUM(CASE WHEN OI.TIPOMOVIMENTO = 'V' THEN EA.VALLUCRO ELSE 0 END) AS LUCRO_VENDA,
-              SUM(CASE WHEN OI.TIPOMOVIMENTO = 'V' AND EA.DTMOVIMENTO < '${startCurMonthStr}' THEN EA.QTDPRODUTO ELSE 0 END) AS QTD_VENDA_3M_FECH
+              SUM(CASE WHEN OI.TIPOMOVIMENTO = 'V' THEN EA.VALLUCRO ELSE 0 END) AS LUCRO_VENDA
             FROM DBA.ESTOQUE_ANALITICO EA
             INNER JOIN DBA.OPERACAO_INTERNA OI ON OI.IDOPERACAO = EA.IDOPERACAO
             WHERE EA.DTMOVIMENTO BETWEEN '${startStr}' AND '${endStr}'
@@ -12826,14 +12889,13 @@ async function startServer() {
             M.QTD_VENDA,
             M.FAT_VENDA,
             M.LUCRO_VENDA,
-            M.QTD_VENDA_3M_FECH,
             COALESCE(PR.PRECO_VAREJO, 0) AS PRECO_VAREJO,
             COALESCE(PR.CUSTO_ULT, 0) AS CUSTO_ULT
           FROM MOV M
           INNER JOIN DBA.PRODUTO P ON P.IDPRODUTO = M.IDPRODUTO
           LEFT JOIN DBA.SECAO S ON S.IDSECAO = P.IDSECAO
           LEFT JOIN PRECOS PR ON PR.IDPRODUTO = M.IDPRODUTO
-          WHERE 1=1 ${secFilter}
+          WHERE 1=1 ${secFilter} ${fornFilter}
           ORDER BY M.FAT_VENDA DESC, M.VAL_COMPRA DESC
           FETCH FIRST ${limitRows} ROWS ONLY
           WITH UR
@@ -12845,20 +12907,24 @@ async function startServer() {
         nome: fixDb2Text(s.DESCRSECAO)
       }));
 
+      const fornecedores = (fornecedoresRows || []).map(f => ({
+        idFornecedor: Number(f.IDCLIFOR),
+        nome: fixDb2Text(f.NOME)
+      }));
+
       const items = (prodRows || []).map(r => {
         const qtdCompra = Number(r.QTD_COMPRA || 0);
         const valCompra = Number(r.VAL_COMPRA || 0);
         const qtdVenda = Number(r.QTD_VENDA || 0);
         const fatVenda = Number(r.FAT_VENDA || 0);
         const lucroVenda = Number(r.LUCRO_VENDA || 0);
-        const qtdVenda3M = Number(r.QTD_VENDA_3M_FECH || 0);
         const precoVarejo = Number(r.PRECO_VAREJO || 0);
         let custoUlt = Number(r.CUSTO_ULT || 0);
         if (custoUlt <= 0 && qtdCompra > 0) custoUlt = valCompra / qtdCompra;
 
         const margemPct = fatVenda > 0 ? (lucroVenda / fatVenda) * 100 : 0;
-        const vendaDiaria = qtdVenda3M > 0 ? qtdVenda3M / 90 : (qtdVenda / 30);
-        const mediaMensal = qtdVenda3M > 0 ? qtdVenda3M / 3 : qtdVenda;
+        const vendaDiaria = qtdVenda / diasPeriodo;
+        const mediaMensal = vendaDiaria * 30;
         const saldoQtd = qtdCompra - qtdVenda;
         const ratio = qtdVenda > 0 ? qtdCompra / qtdVenda : (qtdCompra > 0 ? 99 : 0);
         const diasExcesso = vendaDiaria > 0 && saldoQtd > 0 ? Math.round(saldoQtd / vendaDiaria) : 0;
@@ -12906,7 +12972,7 @@ async function startServer() {
         };
       });
 
-      res.json({ secoes, items, dias });
+      res.json({ secoes, fornecedores, items, dias, startDate: startStr, endDate: endStr });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
